@@ -19,10 +19,16 @@ git submodule init
 git submodule update
 ```
 
-If `git submodule update` fails due to network issues, clone manually:
+If `git submodule update` fails due to network issues (e.g. cannot connect to GitHub), use a Gitee mirror:
 
 ```shell
-git clone --depth 1 https://github.com/JSBSim-Team/jsbsim.git envs/JSBSim/data
+git clone --depth 1 https://gitee.com/cinbol/jsbsim.git envs/JSBSim/data
+```
+
+Or use a GitHub proxy:
+
+```shell
+git clone --depth 1 https://ghproxy.net/https://github.com/JSBSim-Team/jsbsim.git envs/JSBSim/data
 ```
 
 ### 2. Python environment
