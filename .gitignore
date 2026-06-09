@@ -1,6 +1,9 @@
 # ignore files
 test.py
 results
+
+# JSBSim aircraft/engine data (git submodule: envs/JSBSim/data)
+envs/JSBSim/data/
 runs
 *.npy
 *.acmi
