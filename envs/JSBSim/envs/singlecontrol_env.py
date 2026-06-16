@@ -21,6 +21,7 @@ class SingleControlEnv(BaseEnv):
 
     def reset(self):
         self.current_step = 0
+        self._on_episode_reset()
         self.reset_simulators()
         self.heading_turn_counts = 0
         self.task.reset(self)

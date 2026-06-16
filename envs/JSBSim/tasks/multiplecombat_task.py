@@ -5,7 +5,6 @@ import torch
 
 from ..tasks import SingleCombatTask
 from ..core.catalog import Catalog as c
-from ..core.simulatior import MissileSimulator
 from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward, MissilePostureReward
 from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn
 from ..utils.utils import get_AO_TA_R, LLA2NEU, get_root_dir
@@ -32,6 +31,9 @@ class MultipleCombatTask(SingleCombatTask):
 
     @property
     def num_agents(self) -> int:
+        aircraft_configs = getattr(self.config, "aircraft_configs", None)
+        if aircraft_configs:
+            return len(aircraft_configs)
         return 4
 
     def load_variables(self):
@@ -92,9 +94,18 @@ class MultipleCombatTask(SingleCombatTask):
         norm_obs[6] = ego_state[10] / 340            # 6. ego v_body_y   (unit: mh)
         norm_obs[7] = ego_state[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_state[12] / 340            # 8. ego vc   (unit: mh)(unit: 5G)
-        # (2) relative inof w.r.t partner+enemies state
-        offset = 8
-        for sim in env.agents[agent_id].partners + env.agents[agent_id].enemies:
+        self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
+        norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
+        return norm_obs
+
+    def _fill_team_relative_obs(self, env, agent_id, ego_state, ego_feature, norm_obs, offset=8):
+        agent = env.agents[agent_id]
+        use_sensor = bool(
+            self.use_sensor_obs
+            and hasattr(agent, 'sensor_system')
+            and agent.sensor_system is not None
+        )
+        for sim in agent.partners:
             state = np.array(sim.get_property_values(self.state_var))
             cur_ned = LLA2NEU(*state[:3], env.center_lon, env.center_lat, env.center_alt)
             feature = np.array([*cur_ned, *(state[6:9])])
@@ -106,8 +117,22 @@ class MultipleCombatTask(SingleCombatTask):
             norm_obs[offset+5] = R / 10000
             norm_obs[offset+6] = side_flag
             offset += 6
-        norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
-        return norm_obs
+        for sim in agent.enemies:
+            if use_sensor and not agent.sensor_system.is_target_detected(sim):
+                offset += 6
+                continue
+            state = np.array(sim.get_property_values(self.state_var))
+            cur_ned = LLA2NEU(*state[:3], env.center_lon, env.center_lat, env.center_alt)
+            feature = np.array([*cur_ned, *(state[6:9])])
+            AO, TA, R, side_flag = get_AO_TA_R(ego_feature, feature, return_side=True)
+            norm_obs[offset+1] = (state[9] - ego_state[9]) / 340
+            norm_obs[offset+2] = (state[2] - ego_state[2]) / 1000
+            norm_obs[offset+3] = AO
+            norm_obs[offset+4] = TA
+            norm_obs[offset+5] = R / 10000
+            norm_obs[offset+6] = side_flag
+            offset += 6
+        return offset
 
     def normalize_action(self, env, agent_id, action):
         """Convert discrete action index into continuous value.
@@ -210,20 +235,7 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
         norm_obs[6] = ego_state[10] / 340            # 6. ego v_body_y   (unit: mh)
         norm_obs[7] = ego_state[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_state[12] / 340            # 8. ego vc   (unit: mh)(unit: 5G)
-        # (2) relative inof w.r.t partner+enemies state
-        offset = 8
-        for sim in env.agents[agent_id].partners + env.agents[agent_id].enemies:
-            state = np.array(sim.get_property_values(self.state_var))
-            cur_ned = LLA2NEU(*state[:3], env.center_lon, env.center_lat, env.center_alt)
-            feature = np.array([*cur_ned, *(state[6:9])])
-            AO, TA, R, side_flag = get_AO_TA_R(ego_feature, feature, return_side=True)
-            norm_obs[offset+1] = (state[9] - ego_state[9]) / 340
-            norm_obs[offset+2] = (state[2] - ego_state[2]) / 1000
-            norm_obs[offset+3] = AO
-            norm_obs[offset+4] = TA
-            norm_obs[offset+5] = R / 10000
-            norm_obs[offset+6] = side_flag
-            offset += 6
+        offset = self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         # (3) missile info TODO: multiple missile and parnter's missile?
         missile_sim = env.agents[agent_id].check_missile_warning() #
@@ -241,34 +253,29 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
     def reset(self, env):
         """Reset fighter blood & missile status
         """
-        self._last_shoot_time = {agent_id: -self.min_attack_interval for agent_id in env.agents.keys()}
-        self._remaining_missiles = {agent_id: agent.num_missiles for agent_id, agent in env.agents.items()}
         self._shoot_action = {agent_id: False for agent_id in env.agents.keys()}
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         return super().reset(env)
+
+    @property
+    def remaining_missiles(self):
+        return self._env_weapon_remaining
 
     def normalize_action(self, env, agent_id, action):
         self._shoot_action[agent_id] = action[3] > 0
         return super().normalize_action(env, agent_id, action[:3])
 
     def step(self, env):
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         SingleCombatTask.step(self, env)
         for agent_id, agent in env.agents.items():
             # [RL-based missile launch with limited condition]
-            # Determine whether can launch missile at the nearest enemy aircraft
+            if not (agent.is_alive and self._shoot_action[agent_id]):
+                continue
             target_list = list(map(lambda x: x.get_position() - agent.get_position(), agent.enemies))
             target_distance = list(map(np.linalg.norm, target_list))
-            target_index = np.argmin(target_distance)
-            target = target_list[target_index]
-            heading = agent.get_velocity()
-            distance = target_distance[target_index]
-            attack_angle = np.rad2deg(np.arccos(np.clip(np.sum(target * heading) / (distance * np.linalg.norm(heading) + 1e-8), -1, 1)))
-            shoot_interval = env.current_step - self._last_shoot_time[agent_id]
-
-            shoot_flag = agent.is_alive and self._shoot_action[agent_id] and self._remaining_missiles[agent_id] > 0 \
-                and attack_angle <= self.max_attack_angle and distance <= self.max_attack_distance and shoot_interval >= self.min_attack_interval
-            if shoot_flag:
-                new_missile_uid = agent_id + str(self._remaining_missiles[agent_id])
-                env.add_temp_simulator(
-                    MissileSimulator.create(parent=agent, target=agent.enemies[target_index], uid=new_missile_uid))
-                self._remaining_missiles[agent_id] -= 1
-                self._last_shoot_time[agent_id] = env.current_step
+            target_index = int(np.argmin(target_distance))
+            remaining = env._weapon_system.get_remaining_count(agent_id)
+            new_missile_uid = agent_id + str(remaining)
+            env.try_launch_missile(agent, agent.enemies[target_index], new_missile_uid)
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()

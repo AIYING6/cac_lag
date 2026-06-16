@@ -16,6 +16,7 @@ class SingleCombatTask(BaseTask):
         super().__init__(config)
         self.use_baseline = getattr(self.config, 'use_baseline', False)
         self.use_artillery = getattr(self.config, 'use_artillery', False)
+        self.use_sensor_obs = getattr(self.config, 'use_sensor_obs', False)
         if self.use_baseline:
             self.baseline_agent = self.load_agent(self.config.baseline_type)
 
@@ -104,12 +105,8 @@ class SingleCombatTask(BaseTask):
         """
         norm_obs = np.zeros(15)
         ego_obs_list = np.array(env.agents[agent_id].get_property_values(self.state_var))
-        enm_obs_list = np.array(env.agents[agent_id].enemies[0].get_property_values(self.state_var))
-        # (0) extract feature: [north(km), east(km), down(km), v_n(mh), v_e(mh), v_d(mh)]
         ego_cur_ned = LLA2NEU(*ego_obs_list[:3], env.center_lon, env.center_lat, env.center_alt)
-        enm_cur_ned = LLA2NEU(*enm_obs_list[:3], env.center_lon, env.center_lat, env.center_alt)
         ego_feature = np.array([*ego_cur_ned, *(ego_obs_list[6:9])])
-        enm_feature = np.array([*enm_cur_ned, *(enm_obs_list[6:9])])
         # (1) ego info normalization
         norm_obs[0] = ego_obs_list[2] / 5000            # 0. ego altitude   (unit: 5km)
         norm_obs[1] = np.sin(ego_obs_list[3])           # 1. ego_roll_sin
@@ -120,14 +117,40 @@ class SingleCombatTask(BaseTask):
         norm_obs[6] = ego_obs_list[10] / 340            # 6. ego v_body_y   (unit: mh)
         norm_obs[7] = ego_obs_list[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_obs_list[12] / 340            # 8. ego vc   (unit: mh)
-        # (2) relative info w.r.t enm state
-        ego_AO, ego_TA, R, side_flag = get2d_AO_TA_R(ego_feature, enm_feature, return_side=True)
-        norm_obs[9] = (enm_obs_list[9] - ego_obs_list[9]) / 340
-        norm_obs[10] = (enm_obs_list[2] - ego_obs_list[2]) / 1000
-        norm_obs[11] = ego_AO
-        norm_obs[12] = ego_TA
-        norm_obs[13] = R / 10000
-        norm_obs[14] = side_flag
+        agent = env.agents[agent_id]
+        use_sensor = bool(
+            self.use_sensor_obs
+            and hasattr(agent, 'sensor_system')
+            and agent.sensor_system is not None
+        )
+        enemy_detected = True
+        if use_sensor and len(agent.enemies) > 0:
+            enemy_detected = agent.sensor_system.is_target_detected(agent.enemies[0])
+
+        if enemy_detected and len(agent.enemies) > 0:
+            enm_obs_list = np.array(agent.enemies[0].get_property_values(self.state_var))
+            enm_cur_ned = LLA2NEU(*enm_obs_list[:3], env.center_lon, env.center_lat, env.center_alt)
+            enm_feature = np.array([*enm_cur_ned, *(enm_obs_list[6:9])])
+            ego_AO, ego_TA, R, side_flag = get2d_AO_TA_R(ego_feature, enm_feature, return_side=True)
+            norm_obs[9] = (enm_obs_list[9] - ego_obs_list[9]) / 340
+            norm_obs[10] = (enm_obs_list[2] - ego_obs_list[2]) / 1000
+            norm_obs[11] = ego_AO
+            norm_obs[12] = ego_TA
+            norm_obs[13] = R / 10000
+            norm_obs[14] = side_flag if not use_sensor else -1.0
+        elif use_sensor:
+            norm_obs[14] = 0.0
+        else:
+            enm_obs_list = np.array(agent.enemies[0].get_property_values(self.state_var))
+            enm_cur_ned = LLA2NEU(*enm_obs_list[:3], env.center_lon, env.center_lat, env.center_alt)
+            enm_feature = np.array([*enm_cur_ned, *(enm_obs_list[6:9])])
+            ego_AO, ego_TA, R, side_flag = get2d_AO_TA_R(ego_feature, enm_feature, return_side=True)
+            norm_obs[9] = (enm_obs_list[9] - ego_obs_list[9]) / 340
+            norm_obs[10] = (enm_obs_list[2] - ego_obs_list[2]) / 1000
+            norm_obs[11] = ego_AO
+            norm_obs[12] = ego_TA
+            norm_obs[13] = R / 10000
+            norm_obs[14] = side_flag
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs
 

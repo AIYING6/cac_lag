@@ -11,7 +11,7 @@ class ShootPenaltyReward(BaseRewardFunction):
         super().__init__(config)
 
     def reset(self, task, env):
-        self.pre_remaining_missiles = {agent_id: agent.num_missiles for agent_id, agent in env.agents.items()}
+        self.pre_remaining_missiles = env._weapon_system.get_remaining_missiles()
         return super().reset(task, env)
 
     def get_reward(self, task, env, agent_id):
@@ -26,7 +26,8 @@ class ShootPenaltyReward(BaseRewardFunction):
             (float): reward
         """
         reward = 0
-        if task.remaining_missiles[agent_id] == self.pre_remaining_missiles[agent_id] - 1:
+        remaining = env._weapon_system.get_remaining_missiles()
+        if remaining[agent_id] == self.pre_remaining_missiles[agent_id] - 1:
             reward -= 10
-        self.pre_remaining_missiles[agent_id] = task.remaining_missiles[agent_id]
+        self.pre_remaining_missiles[agent_id] = remaining[agent_id]
         return self._process(reward, agent_id)

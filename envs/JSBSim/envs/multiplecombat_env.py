@@ -1,6 +1,7 @@
 import numpy as np
 from typing import Tuple, Dict, Any
 from .env_base import BaseEnv
+from ..core.step_context import StepContext
 from ..tasks.multiplecombat_task import HierarchicalMultipleCombatShootTask, HierarchicalMultipleCombatTask, MultipleCombatTask
 
 
@@ -36,6 +37,7 @@ class MultipleCombatEnv(BaseEnv):
             share_obs (dict): {agent_id: initial state}
         """
         self.current_step = 0
+        self._on_episode_reset()
         self.reset_simulators()
         self.task.reset(self)
         obs = self.get_obs()
@@ -67,19 +69,11 @@ class MultipleCombatEnv(BaseEnv):
         """
         self.current_step += 1
         info = {"current_step": self.current_step}
+        unpacked_action = self._unpack(action)
+        ctx = StepContext.from_env(self, unpacked_action, info)
+        self._scheduler.run_physics_pipeline(self, ctx)
+        info = ctx.info
 
-        # apply actions
-        action = self._unpack(action)
-        for agent_id in self.agents.keys():
-            a_action = self.task.normalize_action(self, agent_id, action[agent_id])
-            self.agents[agent_id].set_property_values(self.task.action_var, a_action)
-        # run simulation
-        for _ in range(self.agent_interaction_steps):
-            for sim in self._jsbsims.values():
-                sim.run()
-            for sim in self._tempsims.values():
-                sim.run()
-        self.task.step(self)
         obs = self.get_obs()
         share_obs = self.get_state()
 
@@ -87,12 +81,14 @@ class MultipleCombatEnv(BaseEnv):
         for agent_id in self.agents.keys():
             reward, info = self.task.get_reward(self, agent_id, info)
             rewards[agent_id] = [reward]
-        ego_reward = np.mean([rewards[ego_id] for ego_id in self.ego_ids])
-        enm_reward = np.mean([rewards[enm_id] for enm_id in self.enm_ids])
+        alive_ego_rewards = [rewards[ego_id][0] for ego_id in self.ego_ids if self.agents[ego_id].is_alive]
+        alive_enm_rewards = [rewards[enm_id][0] for enm_id in self.enm_ids if self.agents[enm_id].is_alive]
+        ego_reward = np.mean(alive_ego_rewards) if alive_ego_rewards else 0.0
+        enm_reward = np.mean(alive_enm_rewards) if alive_enm_rewards else 0.0
         for ego_id in self.ego_ids:
-            rewards[ego_id] = [ego_reward]
+            rewards[ego_id] = [ego_reward if self.agents[ego_id].is_alive else 0.0]
         for enm_id in self.enm_ids:
-            rewards[enm_id] = [enm_reward]
+            rewards[enm_id] = [enm_reward if self.agents[enm_id].is_alive else 0.0]
 
         dones = {}
         for agent_id in self.agents.keys():

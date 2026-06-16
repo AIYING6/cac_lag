@@ -4,7 +4,6 @@ from collections import deque
 
 from .singlecombat_task import SingleCombatTask, HierarchicalSingleCombatTask
 from ..reward_functions import AltitudeReward, PostureReward, MissilePostureReward, EventDrivenReward, ShootPenaltyReward
-from ..core.simulatior import MissileSimulator
 from ..utils.utils import LLA2NEU, get_AO_TA_R
 
 
@@ -100,30 +99,43 @@ class SingleCombatDodgeMissileTask(SingleCombatTask):
     def reset(self, env):
         """Reset fighter blood & missile status
         """
-        self._last_shoot_time = {agent_id: -self.min_attack_interval for agent_id in env.agents.keys()}
-        self.remaining_missiles = {agent_id: agent.num_missiles for agent_id, agent in env.agents.items()}
         self.lock_duration = {agent_id: deque(maxlen=int(1 / env.time_interval)) for agent_id in env.agents.keys()}
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         return super().reset(env)
 
+    @property
+    def remaining_missiles(self):
+        return self._env_weapon_remaining
+
+    @remaining_missiles.setter
+    def remaining_missiles(self, value):
+        self._env_weapon_remaining = value
+
     def step(self, env):
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         SingleCombatTask.step(self, env)
         for agent_id, agent in env.agents.items():
             # [Rule-based missile launch]
-            target = agent.enemies[0].get_position() - agent.get_position()
+            target_vec = agent.enemies[0].get_position() - agent.get_position()
             heading = agent.get_velocity()
-            distance = np.linalg.norm(target)
-            attack_angle = np.rad2deg(np.arccos(np.clip(np.sum(target * heading) / (distance * np.linalg.norm(heading) + 1e-8), -1, 1)))
+            distance = np.linalg.norm(target_vec)
+            attack_angle = np.rad2deg(np.arccos(np.clip(
+                np.sum(target_vec * heading) / (distance * np.linalg.norm(heading) + 1e-8), -1, 1
+            )))
             self.lock_duration[agent_id].append(attack_angle < self.max_attack_angle)
-            shoot_interval = env.current_step - self._last_shoot_time[agent_id]
 
-            shoot_flag = agent.is_alive and np.sum(self.lock_duration[agent_id]) >= self.lock_duration[agent_id].maxlen \
-                and distance <= self.max_attack_distance and self.remaining_missiles[agent_id] > 0 and shoot_interval >= self.min_attack_interval
+            shoot_flag = (
+                agent.is_alive
+                and np.sum(self.lock_duration[agent_id]) >= self.lock_duration[agent_id].maxlen
+            )
             if shoot_flag:
-                new_missile_uid = agent_id + str(self.remaining_missiles[agent_id])
-                env.add_temp_simulator(
-                    MissileSimulator.create(parent=agent, target=agent.enemies[0], uid=new_missile_uid))
-                self.remaining_missiles[agent_id] -= 1
-                self._last_shoot_time[agent_id] = env.current_step
+                remaining = env._weapon_system.get_remaining_count(agent_id)
+                new_missile_uid = agent_id + str(remaining)
+                env.try_launch_missile(
+                    agent, agent.enemies[0], new_missile_uid,
+                    check_angle=False,
+                )
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
 
 
 class HierarchicalSingleCombatDodgeMissileTask(HierarchicalSingleCombatTask, SingleCombatDodgeMissileTask):
@@ -185,19 +197,24 @@ class SingleCombatShootMissileTask(SingleCombatDodgeMissileTask):
     
     def reset(self, env):
         self._shoot_action = {agent_id: 0 for agent_id in env.agents.keys()}
-        self.remaining_missiles = {agent_id: agent.num_missiles for agent_id, agent in env.agents.items()}
         super().reset(env)
     
     def step(self, env):
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         SingleCombatTask.step(self, env)
         for agent_id, agent in env.agents.items():
             # [RL-based missile launch with limited condition]
-            shoot_flag = agent.is_alive and self._shoot_action[agent_id] and self.remaining_missiles[agent_id] > 0
+            shoot_flag = agent.is_alive and self._shoot_action[agent_id]
             if shoot_flag:
-                new_missile_uid = agent_id + str(self.remaining_missiles[agent_id])
-                env.add_temp_simulator(
-                    MissileSimulator.create(parent=agent, target=agent.enemies[0], uid=new_missile_uid))
-                self.remaining_missiles[agent_id] -= 1
+                remaining = env._weapon_system.get_remaining_count(agent_id)
+                new_missile_uid = agent_id + str(remaining)
+                env.try_launch_missile(
+                    agent, agent.enemies[0], new_missile_uid,
+                    check_distance=False,
+                    check_angle=False,
+                    check_cooldown=False,
+                )
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
 
 
 class HierarchicalSingleCombatShootTask(HierarchicalSingleCombatTask, SingleCombatShootMissileTask):

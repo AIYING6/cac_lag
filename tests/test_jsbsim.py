@@ -166,8 +166,7 @@ class TestSingleCombatEnv:
         while True:
             # mannual crash
             if env.current_step == 1:
-                from envs.JSBSim.core.simulatior import MissileSimulator
-                env.add_temp_simulator(MissileSimulator.create(env.agents[crash_id], env.agents[crash_id].enemies[0], 'C0000'))
+                env.launch_missile(env.agents[crash_id], env.agents[crash_id].enemies[0], 'C0000')
                 env.agents[crash_id].shotdown()
                 crash_obs = obs[0]
             actions = np.array([env.action_space.sample() for _ in range(env.num_agents)])
@@ -219,9 +218,16 @@ class TestJSBSimRunner:
         "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/DodgeMissile/Selfplay --use-selfplay --selfplay-algorithm fsp",
         "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/DodgeMissile/vsBaseline",
         "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/DodgeMissile/HierarchySelfplay",  # whether to use selfplay is optional
-        "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/DodgeMissile/HierarchyVsBaseline"])
+        "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/DodgeMissile/HierarchyVsBaseline",
+        # Gate G5: MultipleCombat MAPPO self-play (3v3 / 4v4)
+        "--env-name MultipleCombat --algorithm-name mappo --scenario-name 3v3/NoWeapon/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp",
+        "--env-name MultipleCombat --algorithm-name mappo --scenario-name 4v4/NoWeapon/Selfplay --use-selfplay --selfplay-algorithm fsp",
+        "--env-name MultipleCombat --algorithm-name mappo --scenario-name 3v3/ShootMissile/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp",
+        # Gate G5: use-prior on shoot task
+        "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/ShootMissile/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp --use-prior",
+    ])
     def test_training(self, args):
-        from scripts.train.train_jsbsim import make_train_env, make_eval_env, parse_args, get_config, Runner
+        from scripts.train.train_jsbsim import make_train_env, make_eval_env, parse_args, get_config, make_runner
         args += ' --experiment-name pytest --seed 1 --n-training-threads 1 --n-rollout-threads 5 --cuda' \
                 ' --log-interval 1 --save-interval 1 --use-eval --eval-interval 1 --eval-episodes 10' \
                 ' --num-mini-batch 5 --buffer-size 1000 --num-env-steps 1e4' \
@@ -263,11 +269,12 @@ class TestJSBSimRunner:
             "envs": envs,
             "eval_envs": eval_envs,
             "device": device,
-            "run_dir": run_dir
+            "run_dir": run_dir,
+            "render_mode": all_args.render_mode,
         }
 
         # run experiments
-        runner = Runner(config)
+        runner = make_runner(config, all_args)
         runner.run()
 
         # post process
@@ -276,15 +283,27 @@ class TestJSBSimRunner:
 
 class TestMultipleCombatEnv:
 
-    @pytest.mark.parametrize("config", ["2v2/NoWeapon/Selfplay", "2v2/NoWeapon/HierarchySelfplay",
-                                        "2v2/ShootMissile/HierarchySelfplay"])
-    def test_env(self, config):
+    @pytest.mark.parametrize("config, num_agents, num_partners, num_enemies", [
+        ("2v2/NoWeapon/Selfplay", 4, 1, 2),
+        ("2v2/NoWeapon/HierarchySelfplay", 4, 1, 2),
+        ("2v2/ShootMissile/HierarchySelfplay", 4, 1, 2),
+        ("2v2/ShootMissile/SensorSelfplay", 4, 1, 2),
+        ("3v3/NoWeapon/Selfplay", 6, 2, 3),
+        ("3v3/NoWeapon/HierarchySelfplay", 6, 2, 3),
+        ("3v3/NoWeapon/SensorSelfplay", 6, 2, 3),
+        ("3v3/ShootMissile/HierarchySelfplay", 6, 2, 3),
+        ("4v4/NoWeapon/Selfplay", 8, 3, 4),
+        ("4v4/NoWeapon/HierarchySelfplay", 8, 3, 4),
+        ("4v4/NoWeapon/SensorSelfplay", 8, 3, 4),
+        ("4v4/ShootMissile/HierarchySelfplay", 8, 3, 4),
+    ])
+    def test_env(self, config, num_agents, num_partners, num_enemies):
         # Env Settings test
         env = MultipleCombatEnv(config)
-        assert env.num_agents == 4
+        assert env.num_agents == num_agents
         for agent in env.agents.values():
-            assert len(agent.partners) == 1
-            assert len(agent.enemies) == 2
+            assert len(agent.partners) == num_partners
+            assert len(agent.enemies) == num_enemies
 
         obs_shape = (env.num_agents, *env.observation_space.shape)
         share_obs_shape = (env.num_agents, *env.share_observation_space.shape)
@@ -367,8 +386,7 @@ class TestMultipleCombatEnv:
                 env.agents[enemy0_id].crash()
             if env.current_step == 40:
                 env.agents[enemy1_id].crash()
-                from envs.JSBSim.core.simulatior import MissileSimulator
-                env.add_temp_simulator(MissileSimulator.create(env.agents[enemy1_id], env.agents[uid], uid="C0000"))
+                env.launch_missile(env.agents[enemy1_id], env.agents[uid], "C0000")
 
             obs, share_obs, rewards, dones, info = env.step(actions)
             rewards = env._unpack(rewards)
@@ -381,13 +399,15 @@ class TestMultipleCombatEnv:
                 assert not env._tempsims["C0000"].is_alive
                 break
 
-    @pytest.mark.parametrize("vecenv, config", list(product(
-        [ShareDummyVecEnv, ShareSubprocVecEnv], ["2v2/NoWeapon/Selfplay", "2v2/NoWeapon/HierarchySelfplay",
-                                        "2v2/ShootMissile/HierarchySelfplay"])))
-    def test_vec_env(self, vecenv, config):
+    @pytest.mark.parametrize("vecenv, config, num_agents", list(product(
+        [ShareDummyVecEnv, ShareSubprocVecEnv],
+        ["2v2/NoWeapon/Selfplay", "2v2/NoWeapon/HierarchySelfplay",
+         "2v2/ShootMissile/HierarchySelfplay", "3v3/NoWeapon/Selfplay"],
+        [4, 4, 4, 6])))
+    def test_vec_env(self, vecenv, config, num_agents):
         parallel_num = 4
         envs = vecenv([lambda: MultipleCombatEnv(config) for _ in range(parallel_num)])
-        assert envs.num_agents == 4
+        assert envs.num_agents == num_agents
         obs_shape = (parallel_num, envs.num_agents, *envs.observation_space.shape)
         share_obs_shape = (parallel_num, envs.num_agents, *envs.share_observation_space.shape)
         reward_shape = (parallel_num, envs.num_agents, 1)

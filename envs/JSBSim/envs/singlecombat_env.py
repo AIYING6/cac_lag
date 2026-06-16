@@ -33,6 +33,7 @@ class SingleCombatEnv(BaseEnv):
 
     def reset(self) -> np.ndarray:
         self.current_step = 0
+        self._on_episode_reset()
         self.reset_simulators()
         self.task.reset(self)
         obs = self.get_obs()

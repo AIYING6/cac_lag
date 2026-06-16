@@ -1,0 +1,87 @@
+import logging
+from typing import List, Optional
+
+from .event_bus import EventBus, SimEventType
+from .step_context import StepContext
+
+logger = logging.getLogger(__name__)
+
+
+class SimulationPhase:
+    APPLY_ACTION = "apply_action"
+    PHYSICS_TICK = "physics_tick"
+    SYSTEMS_UPDATE = "systems_update"
+    TASK_STEP = "task_step"
+
+
+DEFAULT_PHASE_ORDER: List[str] = [
+    SimulationPhase.APPLY_ACTION,
+    SimulationPhase.PHYSICS_TICK,
+    SimulationPhase.SYSTEMS_UPDATE,
+    SimulationPhase.TASK_STEP,
+]
+
+
+class SimulationScheduler:
+    """Runs the fixed per-step simulation pipeline.
+
+    Phase order:
+        apply_action -> physics_tick -> systems_update -> task_step
+
+    ``systems_update`` runs weapon and sensor subsystems when present.
+    """
+
+    def __init__(
+        self,
+        event_bus: Optional[EventBus] = None,
+        phase_order: Optional[List[str]] = None,
+        trace_phases: bool = False,
+    ):
+        self.event_bus = event_bus or EventBus()
+        self.phase_order = list(phase_order or DEFAULT_PHASE_ORDER)
+        self.trace_phases = trace_phases
+
+    def reset(self, env) -> None:
+        self.event_bus.clear()
+
+    def run_physics_pipeline(self, env, ctx: StepContext) -> None:
+        for phase in self.phase_order:
+            if self.trace_phases:
+                logger.debug("Simulation phase: %s (step=%s)", phase, ctx.step_index)
+            if phase == SimulationPhase.APPLY_ACTION:
+                self._apply_action(env, ctx)
+            elif phase == SimulationPhase.PHYSICS_TICK:
+                self._physics_tick(env, ctx)
+            elif phase == SimulationPhase.SYSTEMS_UPDATE:
+                self._systems_update(env, ctx)
+            elif phase == SimulationPhase.TASK_STEP:
+                self._task_step(env, ctx)
+            else:
+                raise ValueError(f"Unknown simulation phase: {phase}")
+        self.event_bus.emit(SimEventType.STEP_END, step=ctx.step_index)
+
+    def _apply_action(self, env, ctx: StepContext) -> None:
+        self.event_bus.emit(SimEventType.STEP_BEGIN, step=ctx.step_index)
+        for agent_id in env.agents.keys():
+            a_action = env.task.normalize_action(env, agent_id, ctx.actions[agent_id])
+            env.agents[agent_id].set_property_values(env.task.action_var, a_action)
+        self.event_bus.emit(SimEventType.ACTION_APPLIED, step=ctx.step_index)
+
+    def _physics_tick(self, env, ctx: StepContext) -> None:
+        for _ in range(env.agent_interaction_steps):
+            for sim in env._jsbsims.values():
+                sim.run()
+            for sim in env._tempsims.values():
+                sim.run()
+        self.event_bus.emit(SimEventType.PHYSICS_TICK, step=ctx.step_index)
+
+    def _systems_update(self, env, ctx: StepContext) -> None:
+        if hasattr(env, "_weapon_system"):
+            env._weapon_system.update(env, ctx, self.event_bus)
+        if hasattr(env, "_sensor_coordinator"):
+            env._sensor_coordinator.update(env, ctx, self.event_bus)
+        self.event_bus.emit(SimEventType.SYSTEMS_UPDATE, step=ctx.step_index)
+
+    def _task_step(self, env, ctx: StepContext) -> None:
+        env.task.step(env)
+        self.event_bus.emit(SimEventType.TASK_STEP, step=ctx.step_index)

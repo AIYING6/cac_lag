@@ -81,6 +81,16 @@ def parse_args(args, parser):
     return all_args
 
 
+def make_runner(config, all_args):
+    if all_args.env_name == "MultipleCombat":
+        return ShareJSBSimRunner(config)
+    if all_args.use_selfplay:
+        from runner.selfplay_jsbsim_runner import SelfplayJSBSimRunner
+        return SelfplayJSBSimRunner(config)
+    from runner.jsbsim_runner import JSBSimRunner
+    return JSBSimRunner(config)
+
+
 def main(args):
     parser = get_config()
     all_args = parse_args(args, parser)
@@ -151,14 +161,7 @@ def main(args):
     }
 
     # run experiments
-    if all_args.env_name == "MultipleCombat":
-        runner = ShareJSBSimRunner(config)
-    else:
-        if all_args.use_selfplay:
-            from runner.selfplay_jsbsim_runner import SelfplayJSBSimRunner as Runner
-        else:
-            from runner.jsbsim_runner import JSBSimRunner as Runner
-        runner = Runner(config)
+    runner = make_runner(config, all_args)
     try:
         runner.run()
     except BaseException:

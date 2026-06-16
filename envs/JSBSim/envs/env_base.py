@@ -4,6 +4,11 @@ from gymnasium.utils import seeding
 import numpy as np
 from typing import Dict, Any, Tuple
 from ..core.simulatior import AircraftSimulator, BaseSimulator
+from ..core.scheduler import SimulationScheduler
+from ..core.step_context import StepContext
+from ..system_configs import load_system_configs
+from ..systems.weapon_system import LaunchResult, WeaponSystem
+from ..systems.sensor_coordinator import SensorCoordinator
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
 
@@ -22,6 +27,7 @@ class BaseEnv(gymnasium.Env):
 
     def __init__(self, config_name: str):
         # basic args
+        self.config_name = config_name
         self.config = parse_config(config_name)
         self.max_steps = getattr(self.config, 'max_steps', 100)  # type: int
         self.sim_freq = getattr(self.config, 'sim_freq', 60)  # type: int
@@ -52,9 +58,21 @@ class BaseEnv(gymnasium.Env):
         return self.agent_interaction_steps / self.sim_freq
 
     def load(self):
+        self.system_configs = load_system_configs(self.config)
         self.load_task()
         self.load_simulator()
         self.seed()
+        self._scheduler = SimulationScheduler()
+        self._weapon_system = WeaponSystem.from_system_configs(self.system_configs)
+        self._sensor_coordinator = SensorCoordinator.from_system_configs(self.system_configs)
+
+    def _on_episode_reset(self):
+        if hasattr(self, "_scheduler"):
+            self._scheduler.reset(self)
+        if hasattr(self, "_weapon_system"):
+            self._weapon_system.reset(self)
+        if hasattr(self, "_sensor_coordinator"):
+            self._sensor_coordinator.reset(self)
 
     def load_task(self):
         self.task = BaseTask(self.config)
@@ -90,6 +108,36 @@ class BaseEnv(gymnasium.Env):
     def add_temp_simulator(self, sim: BaseSimulator):
         self._tempsims[sim.uid] = sim
 
+    def try_launch_missile(
+        self,
+        parent: AircraftSimulator,
+        target: AircraftSimulator,
+        uid: str,
+        *,
+        check_distance: bool = True,
+        check_angle: bool = True,
+        check_cooldown: bool = True,
+    ) -> LaunchResult:
+        result = self._weapon_system.try_launch(
+            self,
+            parent,
+            target,
+            uid,
+            self.current_step,
+            check_distance=check_distance,
+            check_angle=check_angle,
+            check_cooldown=check_cooldown,
+        )
+        if result.success and result.missile is not None:
+            self.add_temp_simulator(result.missile)
+        return result
+
+    def launch_missile(self, parent: AircraftSimulator, target: AircraftSimulator, uid: str) -> BaseSimulator:
+        """Force launch without validation (tests / scripted scenarios)."""
+        missile = self._weapon_system.create_missile(parent, target, uid)
+        self.add_temp_simulator(missile)
+        return missile
+
     def reset(self) -> np.ndarray:
         """Resets the state of the environment and returns an initial observation.
 
@@ -98,6 +146,7 @@ class BaseEnv(gymnasium.Env):
         """
         # reset sim
         self.current_step = 0
+        self._on_episode_reset()
         for sim in self._jsbsims.values():
             sim.reload()
         self._tempsims.clear()
@@ -124,18 +173,10 @@ class BaseEnv(gymnasium.Env):
         """
         self.current_step += 1
         info = {"current_step": self.current_step}
-        # apply actions
-        action = self._unpack(action)
-        for agent_id in self.agents.keys():
-            a_action = self.task.normalize_action(self, agent_id, action[agent_id])
-            self.agents[agent_id].set_property_values(self.task.action_var, a_action)
-        # run simulation
-        for _ in range(self.agent_interaction_steps):
-            for sim in self._jsbsims.values():
-                sim.run()
-            for sim in self._tempsims.values():
-                sim.run()
-        self.task.step(self)
+        unpacked_action = self._unpack(action)
+        ctx = StepContext.from_env(self, unpacked_action, info)
+        self._scheduler.run_physics_pipeline(self, ctx)
+        info = ctx.info
 
         obs = self.get_obs()
 
