@@ -1,0 +1,123 @@
+import sys
+import os
+
+import numpy as np
+import pytest
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from envs.JSBSim.core.step_context import StepContext
+from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+from envs.JSBSim.envs.singlecombat_env import SingleCombatEnv
+from envs.JSBSim.system_configs import CombatConfig, load_system_configs
+from envs.JSBSim.systems.formation import FormationManager, FormationRole
+
+
+class _MockAircraft:
+    def __init__(self, uid, partners=None, position=None, yaw_deg=0.0, alive=True,
+                 formation_role=FormationRole.FREE, formation_id=None):
+        self.uid = uid
+        self.partners = partners or []
+        self._position = np.asarray(position if position is not None else [0.0, 0.0, 0.0], dtype=float)
+        self._yaw_deg = yaw_deg
+        self.is_alive = alive
+        self.formation_role = formation_role
+        self.formation_id = formation_id
+        self.formation_leader = None
+        self.formation_wingmen = []
+
+    def get_position(self):
+        return self._position
+
+    def get_rpy(self):
+        return np.array([0.0, 0.0, np.radians(self._yaw_deg)], dtype=float)
+
+    def get_velocity(self):
+        return np.array([200.0, 0.0, 0.0], dtype=float)
+
+
+class _MockEnv:
+    def __init__(self, agents, formations=None):
+        self.agents = agents
+        self.config = type("Cfg", (), {"formations": formations})()
+        self.time_interval = 0.2
+
+
+class TestFormationManagerUnit:
+
+    def test_init_from_explicit_config(self):
+        leader = _MockAircraft("A0100", position=[0, 0, 0], formation_role=FormationRole.LEADER, formation_id="red_a")
+        wing_a = _MockAircraft("A0200", position=[-900, 0, 0], formation_role=FormationRole.WINGMAN, formation_id="red_a")
+        env = _MockEnv(
+            {"A0100": leader, "A0200": wing_a},
+            formations={
+                "red_a": {
+                    "leader": "A0100",
+                    "wingmen": ["A0200"],
+                    "formation_type": "line_astern",
+                    "spacing": 900.0,
+                }
+            },
+        )
+        combat = CombatConfig(enable_formation_system=True, formation_spacing_tolerance_m=500.0)
+        bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
+        manager = FormationManager(bundle)
+        manager.reset(env)
+
+        assert "red_a" in manager.formations
+        assert manager.formations["red_a"].leader.uid == "A0100"
+        assert [wingman.uid for wingman in manager.formations["red_a"].wingmen] == ["A0200"]
+
+        ctx = StepContext(env=env, step_index=1, actions={}, info={})
+        manager.update(env, ctx, event_bus=None)
+        assert ctx.info["formation"]["A0100"]["role"] == "LEADER"
+        assert ctx.info["formation"]["A0200"]["role"] == "WINGMAN"
+        assert ctx.info["formation"]["A0200"]["leader"] == "A0100"
+        assert "formations" in ctx.info
+        assert ctx.info["formations"]["red_a"]["formation_type"] == "LINE_ASTERN"
+
+    def test_disabled_skips_info(self):
+        leader = _MockAircraft("A0100")
+        env = _MockEnv({"A0100": leader})
+        combat = CombatConfig(enable_formation_system=False)
+        bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
+        manager = FormationManager(bundle)
+
+        ctx = StepContext(env=env, step_index=1, actions={}, info={})
+        manager.update(env, ctx, event_bus=None)
+        assert "formation" not in ctx.info
+
+
+class TestFormationIntegration:
+
+    def test_3v3_formation_info_after_step(self):
+        env = MultipleCombatEnv("3v3/NoWeapon/FormationSelfplay")
+        env.seed(0)
+        env.reset()
+        actions = [env.action_space.sample() for _ in range(env.num_agents)]
+        result = env.step(actions)
+        info = result[-1]
+
+        assert "formation" in info
+        assert "formations" in info
+        assert set(info["formation"].keys()) == set(env.agents.keys())
+        assert info["formation"]["A0100"]["role"] == "LEADER"
+        assert info["formation"]["A0200"]["role"] == "WINGMAN"
+        assert info["formation"]["B0100"]["role"] == "LEADER"
+        assert info["formation"]["A0200"]["leader"] == "A0100"
+        assert info["formations"]["red_a"]["leader"]["uid"] == "A0100"
+
+    def test_1v1_has_no_formation_when_disabled(self):
+        env = SingleCombatEnv("1v1/NoWeapon/Selfplay")
+        env.seed(0)
+        env.reset()
+        actions = [env.action_space.sample() for _ in range(env.num_agents)]
+        info = env.step(actions)[-1]
+        assert "formation" not in info
+
+    def test_formation_disabled_matches_baseline(self):
+        env = MultipleCombatEnv("3v3/NoWeapon/Selfplay")
+        env.seed(0)
+        env.reset()
+        info = env.step([env.action_space.sample() for _ in range(env.num_agents)])[-1]
+        assert "formation" not in info

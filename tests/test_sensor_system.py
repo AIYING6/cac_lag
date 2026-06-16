@@ -147,6 +147,29 @@ class TestTeamDatalink:
         datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
         assert "B0100" in ss_b.get_shared_aircraft_uids()
 
+    def test_share_respects_comm_range(self):
+        partner_a = _MockAircraft("A0100", "Red", [0.0, 0.0, 0.0])
+        partner_b = _MockAircraft("A0200", "Red", [60000.0, 0.0, 0.0])
+        partner_a.partners = [partner_b]
+        partner_b.partners = [partner_a]
+
+        class _Env:
+            agents = {"A0100": partner_a, "A0200": partner_b}
+
+        ss_a = SensorSystem(partner_a, RadarConfig(beam_width=90.0))
+        ss_b = SensorSystem(partner_b, RadarConfig(beam_width=90.0))
+        enemy = _MockAircraft("B0100", "Blue", [5000.0, 0.0, 0.0], velocity=[-200.0, 0.0, 0.0])
+        ss_a.update(0.2, [(enemy, 5000.0)], [], step_index=1)
+        ss_b.update(0.2, [], [], step_index=1)
+
+        datalink = TeamDatalink(max_range_m=50000.0)
+        datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
+        assert ss_b.get_shared_aircraft_uids() == []
+
+        datalink.reset(max_range_m=80000.0)
+        datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
+        assert "B0100" in ss_b.get_shared_aircraft_uids()
+
 
 class TestSituationAssessment:
 
@@ -266,3 +289,24 @@ class TestMultipleCombatSensor:
         obs = env.get_obs()
         # first enemy slot starts at index 15 (9 ego + 6 partner)
         assert obs["A0100"][20] == 0.0
+
+    def test_situation_obs_extends_observation_space(self):
+        env = MultipleCombatEnv("3v3/NoWeapon/SensorSelfplay")
+        env.seed(0)
+        env.reset()
+        base_len = 9 + (env.num_agents - 1) * 6
+        assert env.observation_space.shape[0] == base_len + 4
+        actions = np.array([env.action_space.sample() for _ in range(env.num_agents)])
+        _, _, _, _, info = env.step(actions)
+        env._step_info = info
+        obs = env.get_obs()
+        assert obs["A0100"][base_len] > 0.0
+
+    def test_get_system_status(self):
+        env = MultipleCombatEnv("3v3/NoWeapon/SensorSelfplay")
+        env.seed(0)
+        env.reset()
+        status = env.get_system_status()
+        assert status["features_enabled"]["sensor_system"] is True
+        assert status["comm_max_range_m"] == 50000.0
+        assert "A0100" in status["agents"]

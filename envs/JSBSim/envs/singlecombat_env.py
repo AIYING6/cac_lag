@@ -36,6 +36,7 @@ class SingleCombatEnv(BaseEnv):
         self._on_episode_reset()
         self.reset_simulators()
         self.task.reset(self)
+        self._step_info = {}
         obs = self.get_obs()
         return self._pack(obs)
 

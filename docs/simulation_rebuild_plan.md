@@ -41,7 +41,7 @@ LAG 已有能力：SingleControl / 1v1 / 2v2、PPO / MAPPO、比例导引导弹�
 CAC 扩展能力（LAG 尚未具备或实现质量不足）：
 
 - 模块化仿真子系统（`systems/`、`system_configs/`）
-- 3v3 / 4v4、反制、人机对战
+- 3v3 / 4v4、传感器/态势/编队/指挥（5d 燃料/人机/Reward/反制：**不实现**）
 - 雷达 / 传感器 / 态势感知 / 战术 / 协同
 - 离策略算法（SAC/TD3）、Attention 编码器
 - 全栈 Web 训练平台（FastAPI + React）
@@ -105,7 +105,7 @@ flowchart TB
 | 2 统一配置 | Week 2 | `system_configs/` | 阶段 1 |
 | 3 武器导弹 | Week 3 | WeaponSystem、MissileAdapter | 阶段 2 |
 | 4 传感器感知 | Week 4–5 | 雷达、IRST、态势感知 | 阶段 3 |
-| 5 Task 扩展 | Week 6–7 | 3v3/4v4、反制、人机 | 阶段 3–4 |
+| 5 Task 扩展 | Week 6–7 | 3v3/4v4、编队、指挥（5d 跳过） | 阶段 3–4 |
 | 6 训练与 Web | Week 8+ | 日志、算法、Web 平台 | 阶段 1–5 稳定 |
 
 ---
@@ -194,6 +194,12 @@ env.system_configs.get_missile("PN")
 
 **目标：** 在 LAG 现有比例导引导弹基础上，扩展模块化武器系统。
 
+**范围（项目决策）：**
+
+- **仅保留 LAG 原版 `MissileSimulator`（PN 比例导引）** — 发射许可、弹药、冷却、事件
+- **不实现机炮/航炮（cannon）** — CAC `WeaponSystem` 中的航炮逻辑不在本仓库范围内
+- **不引入 CAC 多型号导弹工厂**（AIM-9L / SARH / ARH 等）— 配置层仅 PN 预设
+
 **新增：**
 
 ```text
@@ -205,9 +211,8 @@ tests/test_weapon_system.py
 **策略：**
 
 1. 先实现 1 种导弹（PN）+ `env.launch_missile()` 统一发射 API
-2. Task 发射点迁移至 `env.launch_missile()`（`singlecombat_with_missle_task`、`multiplecombat_task`）
+2. Task 发射点迁移至 `env.try_launch_missile()`（`singlecombat_with_missle_task`、`multiplecombat_task`）
 3. 用 `1v1/DodgeMissile` + `2v2/ShootMissile` scenario 回归
-4. 后续：发射许可链迁入 WeaponSystem、CAC 导弹预设（AIM-9L 等）
 
 **参考：** `D:\CAC\docs\jsbsim_subsystems\02_aircraft_weapon_missile_countermeasure.md`
 
@@ -285,24 +290,26 @@ aircraft_configs:
 
 ---
 
-### 阶段 5：Task 与场景扩展（**5a 已完成，Gate G5 已通过**）
+### 阶段 5：Task 与场景扩展（**5a–5c 已完成；5d 不实现**）
 
 **目标：** 在仿真层稳定后，按 LAG 既有模式扩展任务与配置。
 
 | 子阶段 | 功能 | 状态 |
 |--------|------|------|
 | **5a** | 3v3 / 4v4 场景（`num_agents` 随 yaml 飞机数） | ✅ 含 Hierarchy / ShootMissile / Sensor 全系列 |
-| **5b** | 编队（formation，最简） | 未开始 |
-| **5c** | 指挥决策（规则级，非 CAC 全量） | 未开始 |
-| **5d** | 反制、燃料、人机、新 Reward | 未开始 |
+| **5b** | 编队（formation，最简） | ✅ 参照 CAC `formation*` 模块；`formations` yaml + `info["formation"]` |
+| **5c** | 指挥决策（规则级，非 CAC 全量） | ✅ 参照 CAC `CommandDecisionSystem`；`info["command_decision"]` |
+| **5d** | 燃料、人机、新 Reward、反制 | ⏭ **范围外，不实现** |
 
-| 功能 | 主要改动 | 参考 |
-|------|----------|------|
-| 3v3 / 4v4 | `multiplecombat_task.py`、新 yaml | CAC `configs/3v3/`、`4v4/` |
-| 反制（箔条/热焰弹） | `countermeasures/`、Task 开关 | CAC `systems/countermeasures.py` |
-| 新 Reward | `tactical_reward.py` 等 | CAC `reward_functions/` |
-| 燃料终止 | `fuel_exhausted.py` | CAC termination |
-| 人机对战 | `human_agent/`、`human_runner.py` | CAC `docs/Human-agent.md` |
+> **5d 说明：** 按项目决策，燃料终止、战术 Reward、人机对战、箔条/热焰弹反制均不在本仓库范围内；阶段 5 在 5c 结束。
+
+| 功能 | 状态 | 备注 |
+|------|------|------|
+| 3v3 / 4v4 | ✅ 5a | `multiplecombat_task.py`、yaml 场景 |
+| 编队 formation | ✅ 5b | `FormationManager`、`FormationSelfplay.yaml` |
+| 指挥决策 | ✅ 5c | `CommandCoordinator`、`CommandSelfplay.yaml` |
+| 反制（箔条/热焰弹） | ⏭ 不做 | — |
+| 新 Reward / 燃料终止 / 人机对战 | ⏭ 不做 | — |
 
 **接线：** 严格遵循 [feature_development_guide.md](feature_development_guide.md) 中的 Task 注册、Runner 兼容、测试清单。
 
@@ -316,7 +323,7 @@ configs/4v4/NoWeapon/Selfplay.yaml
 configs/4v4/NoWeapon/HierarchySelfplay.yaml
 configs/3v3/NoWeapon/SensorSelfplay.yaml
 configs/4v4/NoWeapon/SensorSelfplay.yaml
-configs/2v2/ShootMissile/SensorSelfplay.yaml
+configs/3v3/NoWeapon/CommandSelfplay.yaml
 configs/1v1/DodgeMissile/SensorSelfplay.yaml
 ```
 
@@ -393,8 +400,8 @@ configs/1v1/DodgeMissile/SensorSelfplay.yaml
 ## 7. 每阶段固定工作流
 
 ```text
-1. 阅读 CAC 对应子系统规格（docs/jsbsim_subsystems/0X_*.md）
-2. 在 LAG 实现该阶段最小版本（不整文件复制 CAC）
+1. 阅读 CAC 对应子系统规格（`docs/jsbsim_subsystems/0X_*.md`）并对照 CAC 同名实现（如 `systems/formation/`），提取接口与数据结构
+2. 在 LAG 实现该阶段最小版本（不整文件复制 CAC，但保持 yaml 字段、info 键名、枚举语义一致）
 3. 扩展 tests/test_jsbsim.py 或新增 smoke test
 4. pytest 全绿
 5. 短训练冒烟（见 feature_development_guide 第 11 节）
@@ -468,8 +475,8 @@ pytest tests/test_jsbsim.py -v
 | 2 统一配置 | 已完成 | | system_configs/ 已接入 env_base |
 | 3 武器导弹 | 已完成 | 2026-06-10 | try_launch 许可链 + Task 意图分离；46+ tests passed |
 | 4 传感器感知 | 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
-| 5 Task 扩展 | 5a 已完成（Gate G5 ✅） | 2026-06-16 | 3v3/4v4 全场景 + 训练冒烟 4/4 passed |
-| 6 训练与 Web | 未开始 | | |
+| 5 Task 扩展 | 5a–5c 已完成（5d 跳过，Gate G5 ✅） | 2026-06-16 | 3v3/4v4 + 编队 + 指挥；5b/5c 待 commit |
+| 6 训练与 Web | 未开始（可选） | | 非必须；CLI 训练已可用 |
 
 ---
 
@@ -477,4 +484,4 @@ pytest tests/test_jsbsim.py -v
 
 **方案 = LAG 当地基 + CAC 文档当蓝图 + 六阶段增量重建 + 每阶段测试门禁。**
 
-当前入口：**阶段 5b — 最小编队（formation），或 5d 反制；阶段 6 训练/Web 待仿真稳定后接入。**
+当前入口：**阶段 5 已收口（5a–5c）；5d 不实现。后续可选阶段 6（训练增强 / Web），或先 commit 5b/5c 并稳定现有场景。**

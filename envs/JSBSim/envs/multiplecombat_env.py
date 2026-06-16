@@ -40,6 +40,7 @@ class MultipleCombatEnv(BaseEnv):
         self._on_episode_reset()
         self.reset_simulators()
         self.task.reset(self)
+        self._step_info = {}
         obs = self.get_obs()
         share_obs = self.get_state()
         return self._pack(obs), self._pack(share_obs)
@@ -73,6 +74,7 @@ class MultipleCombatEnv(BaseEnv):
         ctx = StepContext.from_env(self, unpacked_action, info)
         self._scheduler.run_physics_pipeline(self, ctx)
         info = ctx.info
+        self._step_info = info
 
         obs = self.get_obs()
         share_obs = self.get_state()

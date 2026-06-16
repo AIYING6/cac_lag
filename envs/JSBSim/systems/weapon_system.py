@@ -6,6 +6,7 @@ import numpy as np
 from ..core.missile_adapter import apply_missile_config, create_missile
 from ..core.simulatior import MissileSimulator
 from ..system_configs.scenario_loader import SystemConfigBundle
+from ..systems.command_decision.decision_types import EngagementRule
 
 
 @dataclass
@@ -25,7 +26,10 @@ class LaunchResult:
 
 
 class WeaponSystem:
-    """Weapon subsystem: launch validation, ammo/cooldown, and missile lifecycle events."""
+    """Missile-only weapon subsystem: launch validation, ammo/cooldown, and lifecycle events.
+
+    Scope: LAG legacy MissileSimulator (PN) only. No cannon/gun.
+    """
 
     def __init__(self, system_configs: SystemConfigBundle):
         self.system_configs = system_configs
@@ -86,6 +90,10 @@ class WeaponSystem:
             return LaunchResult.fail("TARGET_DEAD", "Target is not alive")
         if self._is_friendly_target(parent, target):
             return LaunchResult.fail("FRIENDLY_TARGET", "Cannot launch missile at friendly target")
+
+        engagement_rule = EngagementRule.from_string(getattr(combat, "engagement_rule", "WEAPONS_FREE"))
+        if engagement_rule == EngagementRule.WEAPONS_HOLD:
+            return LaunchResult.fail("WEAPONS_HOLD", "Engagement rule WEAPONS_HOLD prohibits launch")
 
         remaining = self._remaining_missiles.get(parent_uid, 0)
         if remaining <= 0:

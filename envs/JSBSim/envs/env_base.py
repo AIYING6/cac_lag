@@ -9,6 +9,9 @@ from ..core.step_context import StepContext
 from ..system_configs import load_system_configs
 from ..systems.weapon_system import LaunchResult, WeaponSystem
 from ..systems.sensor_coordinator import SensorCoordinator
+from ..systems.formation import FormationManager
+from ..systems.command_decision import CommandCoordinator
+from ..systems.formation.formation_role import FormationRole
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
 
@@ -65,6 +68,8 @@ class BaseEnv(gymnasium.Env):
         self._scheduler = SimulationScheduler()
         self._weapon_system = WeaponSystem.from_system_configs(self.system_configs)
         self._sensor_coordinator = SensorCoordinator.from_system_configs(self.system_configs)
+        self._formation_manager = FormationManager.from_system_configs(self.system_configs)
+        self._command_coordinator = CommandCoordinator.from_system_configs(self.system_configs)
 
     def _on_episode_reset(self):
         if hasattr(self, "_scheduler"):
@@ -73,6 +78,10 @@ class BaseEnv(gymnasium.Env):
             self._weapon_system.reset(self)
         if hasattr(self, "_sensor_coordinator"):
             self._sensor_coordinator.reset(self)
+        if hasattr(self, "_formation_manager"):
+            self._formation_manager.reset(self)
+        if hasattr(self, "_command_coordinator"):
+            self._command_coordinator.reset(self)
 
     def load_task(self):
         self.task = BaseTask(self.config)
@@ -88,6 +97,11 @@ class BaseEnv(gymnasium.Env):
                 origin=getattr(self.config, 'battle_field_center', (120.0, 60.0, 0.0)),
                 sim_freq=self.sim_freq,
                 num_missiles=config.get("missile", 0))
+            sim = self._jsbsims[uid]
+            sim.formation_id = config.get("formation_id")
+            sim.formation_role = FormationRole.from_string(config.get("formation_role", "free"))
+            sim.formation_leader = None
+            sim.formation_wingmen = []
         # Different teams have different uid[0]
         _default_team_uid = list(self._jsbsims.keys())[0][0]
         self.ego_ids = [uid for uid in self._jsbsims.keys() if uid[0] == _default_team_uid]
@@ -152,6 +166,7 @@ class BaseEnv(gymnasium.Env):
         self._tempsims.clear()
         # reset task
         self.task.reset(self)
+        self._step_info = {}
         obs = self.get_obs()
         return self._pack(obs)
 
@@ -177,6 +192,7 @@ class BaseEnv(gymnasium.Env):
         ctx = StepContext.from_env(self, unpacked_action, info)
         self._scheduler.run_physics_pipeline(self, ctx)
         info = ctx.info
+        self._step_info = info
 
         obs = self.get_obs()
 
@@ -191,6 +207,34 @@ class BaseEnv(gymnasium.Env):
             rewards[agent_id] = [reward]
 
         return self._pack(obs), self._pack(rewards), self._pack(dones), info
+
+    def get_system_status(self) -> Dict[str, Any]:
+        """Compact snapshot of enabled subsystems (CAC-style debug API)."""
+        combat = self.system_configs.get_combat()
+        status: Dict[str, Any] = {
+            "step": self.current_step,
+            "scenario": self.config_name,
+            "num_agents": len(self.agents),
+            "features_enabled": {
+                "sensor_system": bool(getattr(combat, "enable_sensor_system", False)),
+                "communication": bool(getattr(combat, "enable_communication", False)),
+                "situation_awareness": bool(getattr(combat, "enable_situation_awareness", False)),
+                "formation_system": bool(getattr(combat, "enable_formation_system", False)),
+                "command_decision": bool(getattr(combat, "enable_command_decision", False)),
+            },
+            "engagement_rule": getattr(combat, "engagement_rule", "WEAPONS_FREE"),
+            "comm_max_range_m": float(getattr(combat, "comm_max_range_m", 200000.0)),
+            "agents": {},
+        }
+        if hasattr(self, "_weapon_system"):
+            status["remaining_missiles"] = self._weapon_system.get_remaining_missiles()
+        for uid, agent in self.agents.items():
+            agent_status: Dict[str, Any] = {"alive": bool(getattr(agent, "is_alive", True))}
+            sensor_system = getattr(agent, "sensor_system", None)
+            if sensor_system is not None:
+                agent_status["radar_on"] = sensor_system.radar.is_on
+            status["agents"][uid] = agent_status
+        return status
 
     def get_obs(self):
         """Returns all agent observations in a list.

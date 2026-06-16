@@ -114,6 +114,23 @@ class TestWeaponSystem:
         assert not result.success
         assert result.error_code == "FRIENDLY_TARGET"
 
+    def test_try_launch_weapons_hold(self):
+        env = SingleCombatEnv("1v1/DodgeMissile/Selfplay")
+        env.seed(0)
+        env.reset()
+        parent = env.agents[env.ego_ids[0]]
+        target = parent.enemies[0]
+        combat = env.system_configs.get_combat()
+        combat.engagement_rule = "WEAPONS_HOLD"
+        result = env.try_launch_missile(
+            parent, target, "M0001",
+            check_distance=False,
+            check_angle=False,
+            check_cooldown=False,
+        )
+        assert not result.success
+        assert result.error_code == "WEAPONS_HOLD"
+
     def test_try_launch_out_of_range(self):
         env = SingleCombatEnv("1v1/DodgeMissile/Selfplay")
         env.seed(0)

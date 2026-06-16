@@ -13,10 +13,12 @@ from ..model.baseline_actor import BaselineActor
 
 class SingleCombatTask(BaseTask):
     def __init__(self, config):
+        self.use_baseline = getattr(config, 'use_baseline', False)
+        self.use_artillery = getattr(config, 'use_artillery', False)
+        self.use_sensor_obs = getattr(config, 'use_sensor_obs', False)
+        self.use_situation_obs = getattr(config, 'use_situation_obs', False)
+        self.use_formation_obs = getattr(config, 'use_formation_obs', False)
         super().__init__(config)
-        self.use_baseline = getattr(self.config, 'use_baseline', False)
-        self.use_artillery = getattr(self.config, 'use_artillery', False)
-        self.use_sensor_obs = getattr(self.config, 'use_sensor_obs', False)
         if self.use_baseline:
             self.baseline_agent = self.load_agent(self.config.baseline_type)
 
@@ -73,7 +75,18 @@ class SingleCombatTask(BaseTask):
         ]
 
     def load_observation_space(self):
-        self.observation_space = spaces.Box(low=-10, high=10., shape=(15,))
+        from .obs_extensions import extra_obs_dims
+        self.obs_length = 15 + extra_obs_dims(self.use_situation_obs, self.use_formation_obs)
+        self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
+
+    def _append_extra_obs(self, env, agent_id, norm_obs, offset):
+        if self.use_situation_obs:
+            from .obs_extensions import fill_situation_obs
+            offset = fill_situation_obs(env, agent_id, norm_obs, offset)
+        if self.use_formation_obs:
+            from .obs_extensions import fill_formation_obs
+            offset = fill_formation_obs(env, agent_id, norm_obs, offset)
+        return offset
 
     def load_action_space(self):
         # aileron, elevator, rudder, throttle
@@ -103,7 +116,7 @@ class SingleCombatTask(BaseTask):
             - [13] relative distance     (unit: 10km)
             - [14] side_flag             1 or 0 or -1
         """
-        norm_obs = np.zeros(15)
+        norm_obs = np.zeros(self.obs_length)
         ego_obs_list = np.array(env.agents[agent_id].get_property_values(self.state_var))
         ego_cur_ned = LLA2NEU(*ego_obs_list[:3], env.center_lon, env.center_lat, env.center_alt)
         ego_feature = np.array([*ego_cur_ned, *(ego_obs_list[6:9])])
@@ -151,6 +164,8 @@ class SingleCombatTask(BaseTask):
             norm_obs[12] = ego_TA
             norm_obs[13] = R / 10000
             norm_obs[14] = side_flag
+        if self.use_situation_obs or self.use_formation_obs:
+            self._append_extra_obs(env, agent_id, norm_obs, 14)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs
 

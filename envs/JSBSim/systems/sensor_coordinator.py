@@ -41,7 +41,8 @@ class SensorCoordinator:
 
     def reset(self, env) -> None:
         self._sensor_systems.clear()
-        self._datalink.reset()
+        combat = self.system_configs.get_combat()
+        self._datalink.reset(max_range_m=float(getattr(combat, "comm_max_range_m", 200000.0)))
         if not self.enabled:
             for agent in env.agents.values():
                 if hasattr(agent, "sensor_system"):

@@ -71,7 +71,10 @@ class MultipleCombatTask(SingleCombatTask):
         ]
 
     def load_observation_space(self):
-        self.obs_length = 9 + (self.num_agents - 1) * 6
+        from .obs_extensions import extra_obs_dims
+        self.obs_length = 9 + (self.num_agents - 1) * 6 + extra_obs_dims(
+            self.use_situation_obs, self.use_formation_obs
+        )
         self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
         self.share_observation_space = spaces.Box(low=-10, high=10., shape=(self.num_agents * self.obs_length,))
 
@@ -94,7 +97,9 @@ class MultipleCombatTask(SingleCombatTask):
         norm_obs[6] = ego_state[10] / 340            # 6. ego v_body_y   (unit: mh)
         norm_obs[7] = ego_state[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_state[12] / 340            # 8. ego vc   (unit: mh)(unit: 5G)
-        self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
+        offset = self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
+        if self.use_situation_obs or self.use_formation_obs:
+            self._append_extra_obs(env, agent_id, norm_obs, offset)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs
 
@@ -212,7 +217,10 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
         ]
     
     def load_observation_space(self):
-        self.obs_length = 9 + self.num_agents  * 6
+        from .obs_extensions import extra_obs_dims
+        self.obs_length = 9 + self.num_agents * 6 + extra_obs_dims(
+            self.use_situation_obs, self.use_formation_obs
+        )
         self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
         self.share_observation_space = spaces.Box(low=-10, high=10., shape=(self.num_agents * self.obs_length,))
     
@@ -236,18 +244,29 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
         norm_obs[7] = ego_state[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_state[12] / 340            # 8. ego vc   (unit: mh)(unit: 5G)
         offset = self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
-        norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
-        # (3) missile info TODO: multiple missile and parnter's missile?
-        missile_sim = env.agents[agent_id].check_missile_warning() #
-        if missile_sim is not None:
+        agent = env.agents[agent_id]
+        use_sensor = bool(
+            self.use_sensor_obs
+            and hasattr(agent, 'sensor_system')
+            and agent.sensor_system is not None
+        )
+        missile_sim = agent.check_missile_warning()
+        missile_offset = offset
+        if missile_sim is not None and not (
+            use_sensor and not agent.sensor_system.is_target_detected(missile_sim)
+        ):
             missile_feature = np.concatenate((missile_sim.get_position(), missile_sim.get_velocity()))
             ego_AO, ego_TA, R, side_flag = get_AO_TA_R(ego_feature, missile_feature, return_side=True)
-            norm_obs[offset + 1] = (np.linalg.norm(missile_sim.get_velocity()) - ego_state[9]) / 340
-            norm_obs[offset + 2] = (missile_feature[2] - ego_state[2]) / 1000
-            norm_obs[offset + 3] = ego_AO
-            norm_obs[offset + 4] = ego_TA
-            norm_obs[offset + 5] = R / 10000
-            norm_obs[offset + 6] = side_flag
+            norm_obs[missile_offset + 1] = (np.linalg.norm(missile_sim.get_velocity()) - ego_state[9]) / 340
+            norm_obs[missile_offset + 2] = (missile_feature[2] - ego_state[2]) / 1000
+            norm_obs[missile_offset + 3] = ego_AO
+            norm_obs[missile_offset + 4] = ego_TA
+            norm_obs[missile_offset + 5] = R / 10000
+            norm_obs[missile_offset + 6] = side_flag
+        offset = missile_offset + 6
+        if self.use_situation_obs or self.use_formation_obs:
+            self._append_extra_obs(env, agent_id, norm_obs, offset)
+        norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs
 
     def reset(self, env):

@@ -23,6 +23,17 @@ COMBAT_SCENARIO_KEYS = (
     "enable_communication",
     "enable_situation_awareness",
     "radar_on_at_start",
+    "enable_formation_system",
+    "formation_target_spacing_m",
+    "formation_spacing_tolerance_m",
+    "formation_heading_tolerance_deg",
+    "enable_command_decision",
+    "command_decision_interval",
+    "command_min_threat_engage",
+    "command_critical_threat",
+    "command_low_health_threshold",
+    "engagement_rule",
+    "comm_max_range_m",
 )
 
 

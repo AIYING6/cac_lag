@@ -80,6 +80,10 @@ class SimulationScheduler:
             env._weapon_system.update(env, ctx, self.event_bus)
         if hasattr(env, "_sensor_coordinator"):
             env._sensor_coordinator.update(env, ctx, self.event_bus)
+        if hasattr(env, "_formation_manager"):
+            env._formation_manager.update(env, ctx, self.event_bus)
+        if hasattr(env, "_command_coordinator"):
+            env._command_coordinator.update(env, ctx, self.event_bus)
         self.event_bus.emit(SimEventType.SYSTEMS_UPDATE, step=ctx.step_index)
 
     def _task_step(self, env, ctx: StepContext) -> None:

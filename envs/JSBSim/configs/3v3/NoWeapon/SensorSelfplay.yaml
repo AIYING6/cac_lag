@@ -8,6 +8,8 @@ enable_sensor_system: true
 enable_communication: true
 enable_situation_awareness: true
 use_sensor_obs: true
+use_situation_obs: true
+comm_max_range_m: 50000
 
 # termination config
 max_steps: 1000             # episode length: 200s
