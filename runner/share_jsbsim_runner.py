@@ -65,15 +65,22 @@ class ShareJSBSimRunner(Runner):
             self.restore()
 
     def _actor_checkpoint_path(self, index):
-        path = os.path.join(str(self.model_dir), f'actor_{index}.pt')
-        if os.path.exists(path):
-            return path
-        latest_path = os.path.join(str(self.model_dir), 'actor_latest.pt')
-        if os.path.exists(latest_path):
-            return latest_path
+        search_dirs = []
+        if self.model_dir is not None:
+            search_dirs.append(str(self.model_dir))
+        search_dirs.append(str(self.save_dir))
+
+        for root in search_dirs:
+            path = os.path.join(root, f'actor_{index}.pt')
+            if os.path.exists(path):
+                return path
+            latest_path = os.path.join(root, 'actor_latest.pt')
+            if os.path.exists(latest_path):
+                return latest_path
+
         raise FileNotFoundError(
-            f"No actor checkpoint found under {self.model_dir}. "
-            f"Expected actor_{index}.pt or actor_latest.pt")
+            f"No actor checkpoint found for index {index}. "
+            f"Searched: {search_dirs} (expected actor_{index}.pt or actor_latest.pt)")
 
     def restore(self):
         idx = self.all_args.render_index
@@ -248,7 +255,8 @@ class ShareJSBSimRunner(Runner):
             # [Selfplay] Load opponent policy
             if self.use_selfplay and total_episodes >= eval_cur_opponent_idx * eval_each_episodes:
                 policy_idx = eval_choose_opponents[eval_cur_opponent_idx]
-                self.eval_opponent_policy.actor.load_state_dict(torch.load(str(self.save_dir) + f'/actor_{policy_idx}.pt', weights_only=True))
+                self.eval_opponent_policy.actor.load_state_dict(
+                    torch.load(self._actor_checkpoint_path(policy_idx), weights_only=True))
                 self.eval_opponent_policy.prep_rollout()
                 eval_cur_opponent_idx += 1
                 logging.info(f" Load opponent {policy_idx} for evaluation ({total_episodes+1}/{self.eval_episodes})")
@@ -402,7 +410,8 @@ class ShareJSBSimRunner(Runner):
         for policy in self.opponent_policy:
             choose_idx = self.selfplay_algo.choose(self.policy_pool)
             choose_opponents.append(choose_idx)
-            policy.actor.load_state_dict(torch.load(str(self.save_dir) + f'/actor_{choose_idx}.pt'))
+            policy.actor.load_state_dict(
+                torch.load(self._actor_checkpoint_path(choose_idx), weights_only=True))
             policy.prep_rollout()
         logging.info(f" Choose opponents {choose_opponents} for training")
 

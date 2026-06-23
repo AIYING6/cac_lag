@@ -1,5 +1,6 @@
 import os
 import sys
+import csv
 import wandb
 import torch
 import numpy as np
@@ -120,7 +121,17 @@ class Runner(object):
             for k, v in infos.items():
                 wandb.log({k: v}, step=total_num_steps)
         else:
-            pass
+            metrics_path = os.path.join(self.save_dir, "metrics.csv")
+            write_header = not os.path.exists(metrics_path)
+            with open(metrics_path, "a", newline="") as handle:
+                writer = csv.writer(handle)
+                if write_header:
+                    writer.writerow(["step", "metric", "value"])
+                for key, value in infos.items():
+                    try:
+                        writer.writerow([total_num_steps, key, float(value)])
+                    except (TypeError, ValueError):
+                        continue
         
     def render_with_tacview(self, data):
         """
