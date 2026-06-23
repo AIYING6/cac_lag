@@ -5,7 +5,7 @@ from typing import Literal
 from .task_base import BaseTask
 from ..core.simulatior import AircraftSimulator
 from ..core.catalog import Catalog as c
-from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn
+from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn, FuelExhausted
 from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward
 from ..utils.utils import get_AO_TA_R, get2d_AO_TA_R, in_range_rad, LLA2NEU, get_root_dir
 from ..model.baseline_actor import BaselineActor
@@ -18,6 +18,7 @@ class SingleCombatTask(BaseTask):
         self.use_sensor_obs = getattr(config, 'use_sensor_obs', False)
         self.use_situation_obs = getattr(config, 'use_situation_obs', False)
         self.use_formation_obs = getattr(config, 'use_formation_obs', False)
+        self.use_command_obs = getattr(config, 'use_command_obs', False)
         super().__init__(config)
         if self.use_baseline:
             self.baseline_agent = self.load_agent(self.config.baseline_type)
@@ -35,6 +36,8 @@ class SingleCombatTask(BaseTask):
             SafeReturn(self.config),
             Timeout(self.config),
         ]
+        if getattr(self.config, "enable_fuel_termination", False):
+            self.termination_conditions.append(FuelExhausted(self.config))
 
     @property
     def num_agents(self) -> int:
@@ -76,7 +79,9 @@ class SingleCombatTask(BaseTask):
 
     def load_observation_space(self):
         from .obs_extensions import extra_obs_dims
-        self.obs_length = 15 + extra_obs_dims(self.use_situation_obs, self.use_formation_obs)
+        self.obs_length = 15 + extra_obs_dims(
+            self.use_situation_obs, self.use_formation_obs, self.use_command_obs
+        )
         self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
 
     def _append_extra_obs(self, env, agent_id, norm_obs, offset):
@@ -86,6 +91,9 @@ class SingleCombatTask(BaseTask):
         if self.use_formation_obs:
             from .obs_extensions import fill_formation_obs
             offset = fill_formation_obs(env, agent_id, norm_obs, offset)
+        if self.use_command_obs:
+            from .obs_extensions import fill_command_obs
+            offset = fill_command_obs(env, agent_id, norm_obs, offset)
         return offset
 
     def load_action_space(self):
@@ -164,7 +172,7 @@ class SingleCombatTask(BaseTask):
             norm_obs[12] = ego_TA
             norm_obs[13] = R / 10000
             norm_obs[14] = side_flag
-        if self.use_situation_obs or self.use_formation_obs:
+        if self.use_situation_obs or self.use_formation_obs or self.use_command_obs:
             self._append_extra_obs(env, agent_id, norm_obs, 14)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs

@@ -291,7 +291,9 @@ class TestMultipleCombatEnv:
         ("3v3/NoWeapon/Selfplay", 6, 2, 3),
         ("3v3/NoWeapon/HierarchySelfplay", 6, 2, 3),
         ("3v3/NoWeapon/SensorSelfplay", 6, 2, 3),
+        ("3v3/NoWeapon/CommandSelfplay", 6, 2, 3),
         ("3v3/ShootMissile/HierarchySelfplay", 6, 2, 3),
+        ("3v3/ShootMissile/CommandSelfplay", 6, 2, 3),
         ("4v4/NoWeapon/Selfplay", 8, 3, 4),
         ("4v4/NoWeapon/HierarchySelfplay", 8, 3, 4),
         ("4v4/NoWeapon/SensorSelfplay", 8, 3, 4),
@@ -399,11 +401,16 @@ class TestMultipleCombatEnv:
                 assert not env._tempsims["C0000"].is_alive
                 break
 
-    @pytest.mark.parametrize("vecenv, config, num_agents", list(product(
-        [ShareDummyVecEnv, ShareSubprocVecEnv],
-        ["2v2/NoWeapon/Selfplay", "2v2/NoWeapon/HierarchySelfplay",
-         "2v2/ShootMissile/HierarchySelfplay", "3v3/NoWeapon/Selfplay"],
-        [4, 4, 4, 6])))
+    @pytest.mark.parametrize("vecenv, config, num_agents", [
+        (vecenv, config, num_agents)
+        for vecenv in [ShareDummyVecEnv, ShareSubprocVecEnv]
+        for config, num_agents in [
+            ("2v2/NoWeapon/Selfplay", 4),
+            ("2v2/NoWeapon/HierarchySelfplay", 4),
+            ("2v2/ShootMissile/HierarchySelfplay", 4),
+            ("3v3/NoWeapon/Selfplay", 6),
+        ]
+    ])
     def test_vec_env(self, vecenv, config, num_agents):
         parallel_num = 4
         envs = vecenv([lambda: MultipleCombatEnv(config) for _ in range(parallel_num)])

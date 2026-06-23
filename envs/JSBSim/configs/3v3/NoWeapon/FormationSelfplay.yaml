@@ -7,6 +7,8 @@ agent_interaction_steps: 12 # step 0.2s
 
 # formation (CAC-style explicit config)
 enable_formation_system: true
+enable_formation_keeping_reward: true
+enable_action_blender: true
 use_formation_obs: true
 formation_target_spacing_m: 900.0
 formation_spacing_tolerance_m: 400.0
@@ -129,3 +131,8 @@ AltitudeReward_danger_altitude: 3.5
 AltitudeReward_Kv: 0.2
 
 RelativeAltitudeReward_KH: 1.0
+
+FormationKeepingReward_scale: 1.0
+formation_max_deviation_m: 2000.0
+formation_keeping_bonus: 0.05
+formation_deviation_penalty: -0.001

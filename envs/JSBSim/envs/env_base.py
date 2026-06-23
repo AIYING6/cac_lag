@@ -11,6 +11,7 @@ from ..systems.weapon_system import LaunchResult, WeaponSystem
 from ..systems.sensor_coordinator import SensorCoordinator
 from ..systems.formation import FormationManager
 from ..systems.command_decision import CommandCoordinator
+from ..systems.coordination import ActionBlender, CommandExecutor, MissionGuidance, reset_agent_coordination_state
 from ..systems.formation.formation_role import FormationRole
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
@@ -70,6 +71,23 @@ class BaseEnv(gymnasium.Env):
         self._sensor_coordinator = SensorCoordinator.from_system_configs(self.system_configs)
         self._formation_manager = FormationManager.from_system_configs(self.system_configs)
         self._command_coordinator = CommandCoordinator.from_system_configs(self.system_configs)
+        self._command_executor = CommandExecutor.from_system_configs(self.system_configs)
+        combat = self.system_configs.get_combat()
+        self._mission_guidance = MissionGuidance(combat)
+        self._action_blender = ActionBlender(combat) if getattr(combat, "enable_action_blender", False) else None
+
+    def uses_coordinated_pipeline(self) -> bool:
+        combat = self.system_configs.get_combat()
+        return bool(
+            getattr(combat, "enable_action_blender", False)
+            or getattr(combat, "enable_auto_command_execution", False)
+        )
+
+    def blend_agent_action(self, agent, rl_action):
+        if self._action_blender is None:
+            return rl_action
+        guidance = self._mission_guidance.compute_guidance_action(agent)
+        return self._action_blender.blend(rl_action, guidance)
 
     def _on_episode_reset(self):
         if hasattr(self, "_scheduler"):
@@ -82,6 +100,20 @@ class BaseEnv(gymnasium.Env):
             self._formation_manager.reset(self)
         if hasattr(self, "_command_coordinator"):
             self._command_coordinator.reset(self)
+        if hasattr(self, "_command_executor"):
+            self._command_executor.reset(self)
+        for sim in getattr(self, "_jsbsims", {}).values():
+            reset_agent_coordination_state(sim)
+        self._init_fuel_tracking()
+
+    def _init_fuel_tracking(self) -> None:
+        combat = self.system_configs.get_combat()
+        if not getattr(combat, "enable_fuel_termination", False):
+            return
+        max_fuel = float(getattr(combat, "max_fuel_lbs", 6000.0))
+        burn_rate = float(getattr(combat, "fuel_burn_lbs_per_sec", 2.0))
+        for sim in self._jsbsims.values():
+            sim.reset_fuel_tracking(max_fuel, burn_rate)
 
     def load_task(self):
         self.task = BaseTask(self.config)
@@ -102,6 +134,7 @@ class BaseEnv(gymnasium.Env):
             sim.formation_role = FormationRole.from_string(config.get("formation_role", "free"))
             sim.formation_leader = None
             sim.formation_wingmen = []
+            reset_agent_coordination_state(sim)
         # Different teams have different uid[0]
         _default_team_uid = list(self._jsbsims.keys())[0][0]
         self.ego_ids = [uid for uid in self._jsbsims.keys() if uid[0] == _default_team_uid]
@@ -221,6 +254,8 @@ class BaseEnv(gymnasium.Env):
                 "situation_awareness": bool(getattr(combat, "enable_situation_awareness", False)),
                 "formation_system": bool(getattr(combat, "enable_formation_system", False)),
                 "command_decision": bool(getattr(combat, "enable_command_decision", False)),
+                "action_blender": bool(getattr(combat, "enable_action_blender", False)),
+                "auto_command_execution": bool(getattr(combat, "enable_auto_command_execution", False)),
             },
             "engagement_rule": getattr(combat, "engagement_rule", "WEAPONS_FREE"),
             "comm_max_range_m": float(getattr(combat, "comm_max_range_m", 200000.0)),

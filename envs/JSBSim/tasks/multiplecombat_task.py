@@ -5,7 +5,7 @@ import torch
 
 from ..tasks import SingleCombatTask
 from ..core.catalog import Catalog as c
-from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward, MissilePostureReward
+from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward, MissilePostureReward, FormationKeepingReward
 from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn
 from ..utils.utils import get_AO_TA_R, LLA2NEU, get_root_dir
 from ..model.baseline_actor import BaselineActor
@@ -20,6 +20,8 @@ class MultipleCombatTask(SingleCombatTask):
             PostureReward(self.config),
             EventDrivenReward(self.config)
         ]
+        if getattr(self.config, "enable_formation_keeping_reward", False):
+            self.reward_functions.append(FormationKeepingReward(self.config))
 
         self.termination_conditions = [
             SafeReturn(self.config),
@@ -28,6 +30,9 @@ class MultipleCombatTask(SingleCombatTask):
             LowAltitude(self.config),
             Timeout(self.config),
         ]
+        if getattr(self.config, "enable_fuel_termination", False):
+            from ..termination_conditions import FuelExhausted
+            self.termination_conditions.append(FuelExhausted(self.config))
 
     @property
     def num_agents(self) -> int:
@@ -73,7 +78,7 @@ class MultipleCombatTask(SingleCombatTask):
     def load_observation_space(self):
         from .obs_extensions import extra_obs_dims
         self.obs_length = 9 + (self.num_agents - 1) * 6 + extra_obs_dims(
-            self.use_situation_obs, self.use_formation_obs
+            self.use_situation_obs, self.use_formation_obs, self.use_command_obs
         )
         self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
         self.share_observation_space = spaces.Box(low=-10, high=10., shape=(self.num_agents * self.obs_length,))
@@ -98,7 +103,7 @@ class MultipleCombatTask(SingleCombatTask):
         norm_obs[7] = ego_state[11] / 340            # 7. ego v_body_z   (unit: mh)
         norm_obs[8] = ego_state[12] / 340            # 8. ego vc   (unit: mh)(unit: 5G)
         offset = self._fill_team_relative_obs(env, agent_id, ego_state, ego_feature, norm_obs)
-        if self.use_situation_obs or self.use_formation_obs:
+        if self.use_situation_obs or self.use_formation_obs or self.use_command_obs:
             self._append_extra_obs(env, agent_id, norm_obs, offset)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs
@@ -219,7 +224,7 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
     def load_observation_space(self):
         from .obs_extensions import extra_obs_dims
         self.obs_length = 9 + self.num_agents * 6 + extra_obs_dims(
-            self.use_situation_obs, self.use_formation_obs
+            self.use_situation_obs, self.use_formation_obs, self.use_command_obs
         )
         self.observation_space = spaces.Box(low=-10, high=10., shape=(self.obs_length,))
         self.share_observation_space = spaces.Box(low=-10, high=10., shape=(self.num_agents * self.obs_length,))
@@ -264,7 +269,7 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
             norm_obs[missile_offset + 5] = R / 10000
             norm_obs[missile_offset + 6] = side_flag
         offset = missile_offset + 6
-        if self.use_situation_obs or self.use_formation_obs:
+        if self.use_situation_obs or self.use_formation_obs or self.use_command_obs:
             self._append_extra_obs(env, agent_id, norm_obs, offset)
         norm_obs = np.clip(norm_obs, self.observation_space.low, self.observation_space.high)
         return norm_obs

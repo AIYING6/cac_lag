@@ -6,11 +6,12 @@ import pytest
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
-from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
 from envs.JSBSim.tasks.obs_extensions import (
+    COMMAND_OBS_DIM,
     FORMATION_OBS_DIM,
     SITUATION_OBS_DIM,
     extra_obs_dims,
+    fill_command_obs,
     fill_formation_obs,
     fill_situation_obs,
 )
@@ -23,8 +24,14 @@ class TestObsExtensions:
         assert extra_obs_dims(True, False) == SITUATION_OBS_DIM
         assert extra_obs_dims(False, True) == FORMATION_OBS_DIM
         assert extra_obs_dims(True, True) == SITUATION_OBS_DIM + FORMATION_OBS_DIM
+        assert extra_obs_dims(False, False, True) == COMMAND_OBS_DIM
+        assert extra_obs_dims(True, True, True) == (
+            SITUATION_OBS_DIM + FORMATION_OBS_DIM + COMMAND_OBS_DIM
+        )
 
     def test_formation_obs_from_env(self):
+        from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+
         env = MultipleCombatEnv("3v3/NoWeapon/FormationSelfplay")
         env.seed(0)
         env.reset()
@@ -38,11 +45,23 @@ class TestObsExtensions:
         assert obs["A0100"][role_idx] == 1.0
         assert obs["A0200"][role_idx] == 0.5
 
+    def test_command_obs_space(self):
+        from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+
+        env = MultipleCombatEnv("3v3/NoWeapon/CommandSelfplay")
+        env.seed(0)
+        env.reset()
+        base_len = 9 + (env.num_agents - 1) * 6
+        expected = base_len + SITUATION_OBS_DIM + FORMATION_OBS_DIM + COMMAND_OBS_DIM
+        assert env.observation_space.shape[0] == expected
+
     def test_fill_helpers_use_step_info(self):
+        from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+
         env = MultipleCombatEnv("3v3/NoWeapon/SensorSelfplay")
         env.seed(0)
         env.reset()
-        norm_obs = np.zeros(20)
+        norm_obs = np.zeros(30)
         env._step_info = {
             "situation": {
                 "A0100": {
@@ -55,6 +74,19 @@ class TestObsExtensions:
             "formation": {
                 "A0100": {"role": "LEADER", "in_formation": True, "deviation_m": 100.0},
             },
+            "commands": {
+                "A0200": {
+                    "is_leader": False,
+                    "pending_commands": [{"cmd_type": "ATTACK", "target_id": "B0100"}],
+                }
+            },
+            "task_assignment": {
+                "A0200": {
+                    "assigned_task": "attack",
+                    "assigned_target_id": "B0100",
+                    "has_waypoint": True,
+                }
+            },
         }
         offset = fill_situation_obs(env, "A0100", norm_obs, 10)
         assert offset == 10 + SITUATION_OBS_DIM
@@ -66,3 +98,11 @@ class TestObsExtensions:
         assert offset == 10 + SITUATION_OBS_DIM + FORMATION_OBS_DIM
         assert norm_obs[15] == 1.0
         assert norm_obs[16] == 1.0
+
+        offset = fill_command_obs(env, "A0200", norm_obs, offset)
+        assert offset == 10 + SITUATION_OBS_DIM + FORMATION_OBS_DIM + COMMAND_OBS_DIM
+        assert norm_obs[offset - 4] == 0.0
+        assert norm_obs[offset - 3] == 1.0
+        assert norm_obs[offset - 2] == 1.0
+        assert norm_obs[offset - 1] == 1.0
+        assert norm_obs[offset] == 1.0

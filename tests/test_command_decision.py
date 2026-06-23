@@ -93,6 +93,36 @@ class TestCommandDecisionUnit:
         assert result.recommended_action == "patrol"
         assert not any(command.cmd_type == CommandType.ATTACK for command in result.commands)
 
+    def test_sync_leader_systems_rebinds_after_promotion(self):
+        from envs.JSBSim.systems.command_decision import CommandCoordinator
+
+        leader = _MockLeader(uid="A0100")
+        wingman = type("W", (), {"uid": "A0200", "is_alive": True})()
+        leader.formation = type("Formation", (), {"wingmen": [wingman]})()
+
+        class _Agent:
+            def __init__(self, uid, role, alive=True):
+                self.uid = uid
+                self.formation_role = role
+                self.is_alive = alive
+
+        agents = {
+            "A0100": _Agent("A0100", FormationRole.LEADER, alive=False),
+            "A0200": _Agent("A0200", FormationRole.LEADER, alive=True),
+            "B0100": _Agent("B0100", FormationRole.LEADER, alive=True),
+        }
+        env = type("Env", (), {"agents": agents, "time_interval": 0.2})()
+        combat = CombatConfig(enable_command_decision=True)
+        bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
+        coordinator = CommandCoordinator(bundle)
+        coordinator._systems["A0100"] = CommandDecisionSystem(bundle)
+        coordinator._sync_leader_systems(env)
+
+        assert "A0100" not in coordinator._systems
+        assert "A0200" in coordinator._systems
+        assert "B0100" in coordinator._systems
+        assert hasattr(agents["A0200"], "_command_decision_system")
+
 
 class TestCommandDecisionIntegration:
 

@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from typing import List
 
@@ -63,6 +64,26 @@ class ShareJSBSimRunner(Runner):
         if self.model_dir is not None:
             self.restore()
 
+    def _actor_checkpoint_path(self, index):
+        path = os.path.join(str(self.model_dir), f'actor_{index}.pt')
+        if os.path.exists(path):
+            return path
+        latest_path = os.path.join(str(self.model_dir), 'actor_latest.pt')
+        if os.path.exists(latest_path):
+            return latest_path
+        raise FileNotFoundError(
+            f"No actor checkpoint found under {self.model_dir}. "
+            f"Expected actor_{index}.pt or actor_latest.pt")
+
+    def restore(self):
+        idx = self.all_args.render_index
+        policy_actor_state_dict = torch.load(self._actor_checkpoint_path(idx), weights_only=True)
+        self.policy.actor.load_state_dict(policy_actor_state_dict)
+        critic_path = os.path.join(str(self.model_dir), 'critic_latest.pt')
+        if os.path.exists(critic_path):
+            policy_critic_state_dict = torch.load(critic_path, weights_only=True)
+            self.policy.critic.load_state_dict(policy_critic_state_dict)
+
     def run(self):
         self.warmup()
 
@@ -108,7 +129,11 @@ class ShareJSBSimRunner(Runner):
                                      self.num_env_steps,
                                      int(self.total_num_steps / (end - start))))
 
-                train_infos["average_episode_rewards"] = self.buffer.rewards.sum() / (self.buffer.masks == False).sum()
+                done_count = int((self.buffer.masks == False).sum())
+                if done_count > 0:
+                    train_infos["average_episode_rewards"] = self.buffer.rewards.sum() / done_count
+                else:
+                    train_infos["average_episode_rewards"] = float(self.buffer.rewards.mean())
                 logging.info("average episode rewards is {}".format(train_infos["average_episode_rewards"]))
                 self.log_info(train_infos, self.total_num_steps)
 
@@ -316,7 +341,8 @@ class ShareJSBSimRunner(Runner):
         self.envs.render(mode='txt', filepath=f'{self.run_dir}/{self.experiment_name}.txt.acmi')
         if self.use_selfplay:
             policy_idx = self.render_opponent_index
-            self.eval_opponent_policy.actor.load_state_dict(torch.load(str(self.model_dir) + f'/actor_{policy_idx}.pt', weights_only=True))
+            self.eval_opponent_policy.actor.load_state_dict(
+                torch.load(self._actor_checkpoint_path(policy_idx), weights_only=True))
             self.eval_opponent_policy.prep_rollout()
             # reset obs/rnn/mask
             render_obs, render_share_obs = self.envs.reset()

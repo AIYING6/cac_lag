@@ -11,6 +11,7 @@ class SimulationPhase:
     APPLY_ACTION = "apply_action"
     PHYSICS_TICK = "physics_tick"
     SYSTEMS_UPDATE = "systems_update"
+    WEAPON_UPDATE = "weapon_update"
     TASK_STEP = "task_step"
 
 
@@ -18,6 +19,14 @@ DEFAULT_PHASE_ORDER: List[str] = [
     SimulationPhase.APPLY_ACTION,
     SimulationPhase.PHYSICS_TICK,
     SimulationPhase.SYSTEMS_UPDATE,
+    SimulationPhase.TASK_STEP,
+]
+
+COORDINATED_PHASE_ORDER: List[str] = [
+    SimulationPhase.SYSTEMS_UPDATE,
+    SimulationPhase.APPLY_ACTION,
+    SimulationPhase.PHYSICS_TICK,
+    SimulationPhase.WEAPON_UPDATE,
     SimulationPhase.TASK_STEP,
 ]
 
@@ -45,7 +54,8 @@ class SimulationScheduler:
         self.event_bus.clear()
 
     def run_physics_pipeline(self, env, ctx: StepContext) -> None:
-        for phase in self.phase_order:
+        phase_order = self._resolve_phase_order(env)
+        for phase in phase_order:
             if self.trace_phases:
                 logger.debug("Simulation phase: %s (step=%s)", phase, ctx.step_index)
             if phase == SimulationPhase.APPLY_ACTION:
@@ -54,16 +64,25 @@ class SimulationScheduler:
                 self._physics_tick(env, ctx)
             elif phase == SimulationPhase.SYSTEMS_UPDATE:
                 self._systems_update(env, ctx)
+            elif phase == SimulationPhase.WEAPON_UPDATE:
+                self._weapon_update(env, ctx)
             elif phase == SimulationPhase.TASK_STEP:
                 self._task_step(env, ctx)
             else:
                 raise ValueError(f"Unknown simulation phase: {phase}")
         self.event_bus.emit(SimEventType.STEP_END, step=ctx.step_index)
 
+    def _resolve_phase_order(self, env) -> List[str]:
+        if hasattr(env, "uses_coordinated_pipeline") and env.uses_coordinated_pipeline():
+            return COORDINATED_PHASE_ORDER
+        return self.phase_order
+
     def _apply_action(self, env, ctx: StepContext) -> None:
         self.event_bus.emit(SimEventType.STEP_BEGIN, step=ctx.step_index)
         for agent_id in env.agents.keys():
             a_action = env.task.normalize_action(env, agent_id, ctx.actions[agent_id])
+            if hasattr(env, "blend_agent_action"):
+                a_action = env.blend_agent_action(env.agents[agent_id], a_action)
             env.agents[agent_id].set_property_values(env.task.action_var, a_action)
         self.event_bus.emit(SimEventType.ACTION_APPLIED, step=ctx.step_index)
 
@@ -76,7 +95,8 @@ class SimulationScheduler:
         self.event_bus.emit(SimEventType.PHYSICS_TICK, step=ctx.step_index)
 
     def _systems_update(self, env, ctx: StepContext) -> None:
-        if hasattr(env, "_weapon_system"):
+        coordinated = hasattr(env, "uses_coordinated_pipeline") and env.uses_coordinated_pipeline()
+        if not coordinated and hasattr(env, "_weapon_system"):
             env._weapon_system.update(env, ctx, self.event_bus)
         if hasattr(env, "_sensor_coordinator"):
             env._sensor_coordinator.update(env, ctx, self.event_bus)
@@ -84,7 +104,13 @@ class SimulationScheduler:
             env._formation_manager.update(env, ctx, self.event_bus)
         if hasattr(env, "_command_coordinator"):
             env._command_coordinator.update(env, ctx, self.event_bus)
+        if hasattr(env, "_command_executor"):
+            env._command_executor.update(env, ctx)
         self.event_bus.emit(SimEventType.SYSTEMS_UPDATE, step=ctx.step_index)
+
+    def _weapon_update(self, env, ctx: StepContext) -> None:
+        if hasattr(env, "_weapon_system"):
+            env._weapon_system.update(env, ctx, self.event_bus)
 
     def _task_step(self, env, ctx: StepContext) -> None:
         env.task.step(env)

@@ -76,6 +76,44 @@ class TestFormationManagerUnit:
         assert "formations" in ctx.info
         assert ctx.info["formations"]["red_a"]["formation_type"] == "LINE_ASTERN"
 
+    def test_leader_death_promotes_wingman_and_syncs_roles(self):
+        leader = _MockAircraft("A0100", position=[0, 0, 0], formation_role=FormationRole.LEADER, formation_id="red_a")
+        wing_a = _MockAircraft("A0200", position=[-900, 0, 0], formation_role=FormationRole.WINGMAN, formation_id="red_a")
+        wing_b = _MockAircraft("A0300", position=[-1800, 0, 0], formation_role=FormationRole.WINGMAN, formation_id="red_a")
+        env = _MockEnv(
+            {"A0100": leader, "A0200": wing_a, "A0300": wing_b},
+            formations={
+                "red_a": {
+                    "leader": "A0100",
+                    "wingmen": ["A0200", "A0300"],
+                    "formation_type": "line_astern",
+                    "spacing": 900.0,
+                }
+            },
+        )
+        combat = CombatConfig(enable_formation_system=True)
+        bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
+        manager = FormationManager(bundle)
+        manager.reset(env)
+
+        leader.is_alive = False
+        ctx = StepContext(env=env, step_index=2, actions={}, info={})
+        manager.update(env, ctx, event_bus=None)
+
+        formation = manager.formations["red_a"]
+        assert formation.leader.uid == "A0200"
+        assert wing_a.formation_role == FormationRole.LEADER
+        assert wing_b.formation_role == FormationRole.WINGMAN
+        assert wing_b.formation_leader is wing_a
+        assert ctx.info["formation"]["A0200"]["role"] == "LEADER"
+        assert ctx.info["formation"]["A0200"]["leader"] == "A0200"
+        assert ctx.info["formation_events"] == [{
+            "formation_id": "red_a",
+            "type": "leader_changed",
+            "old_leader": "A0100",
+            "new_leader": "A0200",
+        }]
+
     def test_disabled_skips_info(self):
         leader = _MockAircraft("A0100")
         env = _MockEnv({"A0100": leader})

@@ -58,6 +58,11 @@ class FormationManager:
         tolerance = float(getattr(combat, "formation_spacing_tolerance_m", 500.0))
         dt = env.time_interval
 
+        prev_leaders = {
+            formation_id: formation.leader.uid if formation.leader is not None else None
+            for formation_id, formation in self._formations.items()
+        }
+
         dissolved = []
         for formation_id, formation in self._formations.items():
             formation.update(dt)
@@ -65,6 +70,24 @@ class FormationManager:
                 dissolved.append(formation_id)
         for formation_id in dissolved:
             self._dissolve_formation(formation_id)
+
+        self._update_all_references()
+
+        formation_events = []
+        for formation_id, formation in self._formations.items():
+            old_leader_uid = prev_leaders.get(formation_id)
+            new_leader_uid = formation.leader.uid if formation.leader is not None else None
+            if (
+                old_leader_uid is not None
+                and new_leader_uid is not None
+                and old_leader_uid != new_leader_uid
+            ):
+                formation_events.append({
+                    "formation_id": formation_id,
+                    "type": "leader_changed",
+                    "old_leader": old_leader_uid,
+                    "new_leader": new_leader_uid,
+                })
 
         agent_snapshot: Dict[str, dict] = {}
         for uid, agent in env.agents.items():
@@ -91,6 +114,8 @@ class FormationManager:
             formation_id: formation.get_formation_status(tolerance=tolerance)
             for formation_id, formation in self._formations.items()
         }
+        if formation_events:
+            ctx.info["formation_events"] = formation_events
 
     def _init_from_explicit_config(
         self,

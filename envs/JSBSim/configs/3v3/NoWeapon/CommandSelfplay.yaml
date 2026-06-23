@@ -13,6 +13,14 @@ enable_formation_system: true
 enable_command_decision: true
 command_decision_interval: 1.0
 engagement_rule: WEAPONS_FREE
+enable_auto_command_execution: true
+enable_action_blender: true
+command_execution_interval: 1.0
+action_high_level_weight: 0.4
+
+use_situation_obs: true
+use_formation_obs: true
+use_command_obs: true
 
 formation_target_spacing_m: 900.0
 formation_spacing_tolerance_m: 400.0

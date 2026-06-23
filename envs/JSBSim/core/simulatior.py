@@ -128,6 +128,10 @@ class AircraftSimulator(BaseSimulator):
         # temp simulator links
         self.launch_missiles = []   # type: List[MissileSimulator]
         self.under_missiles = []    # type: List[MissileSimulator]
+        self._fuel_enabled = False
+        self._fuel_lbs = 0.0
+        self._fuel_max_lbs = 6000.0
+        self._fuel_burn_lbs_per_sec = 2.0
         # initialize simulator
         self.reload()
 
@@ -160,6 +164,8 @@ class AircraftSimulator(BaseSimulator):
         self.launch_missiles.clear()
         self.under_missiles.clear()
         self.num_left_missiles = self.num_missiles
+        self._fuel_enabled = False
+        self._fuel_lbs = 0.0
 
         # load JSBSim FDM
         self.jsbsim_exec = jsbsim.FGFDMExec(os.path.join(get_root_dir(), 'data'))
@@ -224,6 +230,7 @@ class AircraftSimulator(BaseSimulator):
             if not result:
                 raise RuntimeError("JSBSim failed.")
             self._update_properties()
+            self._consume_fuel()
             return result
         else:
             return True
@@ -257,6 +264,26 @@ class AircraftSimulator(BaseSimulator):
         ])
         # v_down -> v_up
         self._velocity[2] = -self._velocity[2]
+
+    def reset_fuel_tracking(self, max_fuel_lbs: float, burn_lbs_per_sec: float) -> None:
+        self._fuel_enabled = True
+        self._fuel_max_lbs = max(float(max_fuel_lbs), 1.0)
+        self._fuel_burn_lbs_per_sec = max(float(burn_lbs_per_sec), 0.0)
+        self._fuel_lbs = self._fuel_max_lbs
+
+    def get_fuel_norm(self) -> float:
+        if not self._fuel_enabled or self._fuel_max_lbs <= 0:
+            return 1.0
+        return max(0.0, min(1.0, self._fuel_lbs / self._fuel_max_lbs))
+
+    def _consume_fuel(self) -> None:
+        if not self._fuel_enabled or not self.is_alive:
+            return
+        throttle = float(self.get_property_value(Catalog.fcs_throttle_cmd_norm))
+        burn = self._fuel_burn_lbs_per_sec * max(throttle, 0.0) * self.dt
+        self._fuel_lbs = max(0.0, self._fuel_lbs - burn)
+        if self._fuel_lbs <= 0.0:
+            self.set_property_value(Catalog.fcs_throttle_cmd_norm, 0.0)
 
     def get_sim_time(self):
         """ Gets the simulation time from JSBSim, a float. """

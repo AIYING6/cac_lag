@@ -34,6 +34,19 @@ COMBAT_SCENARIO_KEYS = (
     "command_low_health_threshold",
     "engagement_rule",
     "comm_max_range_m",
+    "enable_auto_command_execution",
+    "enable_action_blender",
+    "command_execution_interval",
+    "command_execute_for_leader",
+    "action_high_level_weight",
+    "mission_guidance_heading_gain",
+    "mission_guidance_altitude_gain",
+    "mission_guidance_altitude_scale",
+    "mission_guidance_throttle",
+    "enable_fuel_termination",
+    "fuel_threshold",
+    "max_fuel_lbs",
+    "fuel_burn_lbs_per_sec",
 )
 
 

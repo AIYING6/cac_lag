@@ -81,7 +81,11 @@ class JSBSimRunner(Runner):
                                      self.num_env_steps,
                                      int(self.total_num_steps / (end - start))))
 
-                train_infos["average_episode_rewards"] = self.buffer.rewards.sum() / (self.buffer.masks == False).sum()
+                done_count = int((self.buffer.masks == False).sum())
+                if done_count > 0:
+                    train_infos["average_episode_rewards"] = self.buffer.rewards.sum() / done_count
+                else:
+                    train_infos["average_episode_rewards"] = float(self.buffer.rewards.mean())
                 logging.info("average episode rewards is {}".format(train_infos["average_episode_rewards"]))
 
                 if len(heading_turns_list):

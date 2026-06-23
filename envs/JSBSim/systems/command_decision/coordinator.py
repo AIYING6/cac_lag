@@ -38,6 +38,8 @@ class CommandCoordinator:
         if not self.enabled:
             return
 
+        self._sync_leader_systems(env)
+
         current_time = float(ctx.step_index) * float(env.time_interval)
         leader_snapshot: Dict[str, dict] = {}
         agent_snapshot: Dict[str, dict] = {}
@@ -61,3 +63,25 @@ class CommandCoordinator:
 
         ctx.info["command_decision"] = leader_snapshot
         ctx.info["commands"] = agent_snapshot
+
+    def _sync_leader_systems(self, env) -> None:
+        """Rebind decision systems when formation leader changes mid-episode."""
+        current_leaders = {
+            uid
+            for uid, agent in env.agents.items()
+            if agent.is_alive and getattr(agent, "formation_role", FormationRole.FREE).is_leader
+        }
+        for stale_uid in list(self._systems.keys()):
+            if stale_uid not in current_leaders:
+                stale_agent = env.agents.get(stale_uid)
+                if stale_agent is not None and hasattr(stale_agent, "_command_decision_system"):
+                    delattr(stale_agent, "_command_decision_system")
+                del self._systems[stale_uid]
+
+        for leader_uid in current_leaders:
+            if leader_uid in self._systems:
+                continue
+            system = CommandDecisionSystem(self.system_configs)
+            system.reset()
+            self._systems[leader_uid] = system
+            env.agents[leader_uid]._command_decision_system = system

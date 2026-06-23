@@ -299,7 +299,8 @@ aircraft_configs:
 | **5a** | 3v3 / 4v4 场景（`num_agents` 随 yaml 飞机数） | ✅ 含 Hierarchy / ShootMissile / Sensor 全系列 |
 | **5b** | 编队（formation，最简） | ✅ 参照 CAC `formation*` 模块；`formations` yaml + `info["formation"]` |
 | **5c** | 指挥决策（规则级，非 CAC 全量） | ✅ 参照 CAC `CommandDecisionSystem`；`info["command_decision"]` |
-| **5d** | 燃料、人机、新 Reward、反制 | ⏭ **范围外，不实现** |
+| **5c+** | 协同执行层（决策 → 动作） | ✅ `CommandExecutor` / `ActionBlender` / `MissionGuidance`；`info["task_assignment"]` |
+| **5d** | 燃料、人机、新 Reward、反制 | ⏭ **范围外**；可选：`enable_fuel_termination`、`FormationKeepingReward` |
 
 > **5d 说明：** 按项目决策，燃料终止、战术 Reward、人机对战、箔条/热焰弹反制均不在本仓库范围内；阶段 5 在 5c 结束。
 
@@ -308,8 +309,9 @@ aircraft_configs:
 | 3v3 / 4v4 | ✅ 5a | `multiplecombat_task.py`、yaml 场景 |
 | 编队 formation | ✅ 5b | `FormationManager`、`FormationSelfplay.yaml` |
 | 指挥决策 | ✅ 5c | `CommandCoordinator`、`CommandSelfplay.yaml` |
+| 协同执行 | ✅ 5c+ | `systems/coordination/`、`COORDINATED_PHASE_ORDER`、`use_command_obs` |
 | 反制（箔条/热焰弹） | ⏭ 不做 | — |
-| 新 Reward / 燃料终止 / 人机对战 | ⏭ 不做 | — |
+| 新 Reward / 燃料终止 / 人机对战 | 可选轻量 | `FormationKeepingReward`、`FuelExhausted`（yaml 开关，默认关） |
 
 **接线：** 严格遵循 [feature_development_guide.md](feature_development_guide.md) 中的 Task 注册、Runner 兼容、测试清单。
 
@@ -324,8 +326,23 @@ configs/4v4/NoWeapon/HierarchySelfplay.yaml
 configs/3v3/NoWeapon/SensorSelfplay.yaml
 configs/4v4/NoWeapon/SensorSelfplay.yaml
 configs/3v3/NoWeapon/CommandSelfplay.yaml
+configs/3v3/ShootMissile/CommandSelfplay.yaml
 configs/1v1/DodgeMissile/SensorSelfplay.yaml
 ```
+
+**5c+ 已新增（协同执行）：**
+
+```text
+envs/JSBSim/systems/coordination/
+  command_executor.py   # pending_commands → assigned_task / waypoint / auto-launch
+  action_blender.py     # RL 动作与任务引导混合
+  mission_guidance.py   # 航点 → 4 维引导动作
+  task_assignment.py    # AssignedTask 枚举与 agent 状态重置
+tests/test_coordination.py
+```
+
+**协同流水线：** `enable_action_blender` 或 `enable_auto_command_execution` 为 true 时，调度顺序为  
+`systems_update → apply_action → physics_tick → weapon_update → task_step`（先决策/分配，再混合动作）。
 
 **验收门槛（Gate G5）：**
 
@@ -475,7 +492,7 @@ pytest tests/test_jsbsim.py -v
 | 2 统一配置 | 已完成 | | system_configs/ 已接入 env_base |
 | 3 武器导弹 | 已完成 | 2026-06-10 | try_launch 许可链 + Task 意图分离；46+ tests passed |
 | 4 传感器感知 | 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
-| 5 Task 扩展 | 5a–5c 已完成（5d 跳过，Gate G5 ✅） | 2026-06-16 | 3v3/4v4 + 编队 + 指挥；5b/5c 待 commit |
+| 5 Task 扩展 | 5a–5c+ 已完成（5d 可选轻量，Gate G5 ✅） | 2026-06-23 | 3v3/4v4 + 编队 + 指挥 + 协同执行 |
 | 6 训练与 Web | 未开始（可选） | | 非必须；CLI 训练已可用 |
 
 ---
@@ -484,4 +501,4 @@ pytest tests/test_jsbsim.py -v
 
 **方案 = LAG 当地基 + CAC 文档当蓝图 + 六阶段增量重建 + 每阶段测试门禁。**
 
-当前入口：**阶段 5 已收口（5a–5c）；5d 不实现。后续可选阶段 6（训练增强 / Web），或先 commit 5b/5c 并稳定现有场景。**
+当前入口：**阶段 5 已收口（5a–5c+）；5d 仅保留可选轻量扩展。后续可选阶段 6（训练增强 / Web），或长训验证 `CommandSelfplay` 全栈场景。**

@@ -1,4 +1,4 @@
-"""Optional observation extensions (situation / formation), aligned with CAC yaml flags."""
+"""Optional observation extensions (situation / formation / command), aligned with CAC yaml flags."""
 
 from typing import Dict, Optional
 
@@ -9,6 +9,7 @@ from ..systems.situation_awareness.assessment import SituationAssessment
 
 SITUATION_OBS_DIM = 4
 FORMATION_OBS_DIM = 5
+COMMAND_OBS_DIM = 5
 
 THREAT_TO_NORM = {
     "none": 0.0,
@@ -18,13 +19,28 @@ THREAT_TO_NORM = {
     "critical": 1.0,
 }
 
+TASK_TO_NORM = {
+    "attack": 1.0,
+    "formation": 0.6,
+    "evade": 0.9,
+    "rtb": 0.8,
+    "patrol": 0.3,
+    "free": 0.0,
+}
 
-def extra_obs_dims(use_situation_obs: bool, use_formation_obs: bool) -> int:
+
+def extra_obs_dims(
+    use_situation_obs: bool,
+    use_formation_obs: bool,
+    use_command_obs: bool = False,
+) -> int:
     size = 0
     if use_situation_obs:
         size += SITUATION_OBS_DIM
     if use_formation_obs:
         size += FORMATION_OBS_DIM
+    if use_command_obs:
+        size += COMMAND_OBS_DIM
     return size
 
 
@@ -48,6 +64,26 @@ def _get_situation(env, agent_id: str) -> Dict:
 def _get_formation(env, agent_id: str) -> Dict:
     step_info = getattr(env, "_step_info", None) or {}
     return step_info.get("formation", {}).get(agent_id, {})
+
+
+def _get_commands(env, agent_id: str) -> Dict:
+    step_info = getattr(env, "_step_info", None) or {}
+    return step_info.get("commands", {}).get(agent_id, {})
+
+
+def _get_task_assignment(env, agent_id: str) -> Dict:
+    step_info = getattr(env, "_step_info", None) or {}
+    assignment = step_info.get("task_assignment", {}).get(agent_id)
+    if assignment is not None:
+        return assignment
+    agent = env.agents[agent_id]
+    task = getattr(agent, "assigned_task", "free")
+    task_name = task.value if hasattr(task, "value") else str(task)
+    return {
+        "assigned_task": task_name,
+        "assigned_target_id": getattr(agent, "assigned_target_id", None),
+        "has_waypoint": getattr(agent, "mission_waypoint", None) is not None,
+    }
 
 
 def fill_situation_obs(env, agent_id: str, norm_obs: np.ndarray, offset: int) -> int:
@@ -101,3 +137,30 @@ def fill_formation_obs(env, agent_id: str, norm_obs: np.ndarray, offset: int) ->
 
     norm_obs[offset + 5] = 1.0 if formation_info.get("leader_uid") or role_name == "LEADER" else 0.0
     return offset + FORMATION_OBS_DIM
+
+
+def fill_command_obs(env, agent_id: str, norm_obs: np.ndarray, offset: int) -> int:
+    """Write +5 command dims starting at offset+1."""
+    agent = env.agents[agent_id]
+    commands_info = _get_commands(env, agent_id)
+    task_info = _get_task_assignment(env, agent_id)
+    pending = commands_info.get("pending_commands", []) or []
+
+    is_leader = commands_info.get("is_leader")
+    if is_leader is None:
+        role = getattr(agent, "formation_role", FormationRole.FREE)
+        is_leader = bool(role.is_leader) if isinstance(role, FormationRole) else False
+    norm_obs[offset + 1] = 1.0 if is_leader else 0.0
+    norm_obs[offset + 2] = 1.0 if pending else 0.0
+
+    task_name = str(task_info.get("assigned_task", "free")).lower()
+    norm_obs[offset + 3] = TASK_TO_NORM.get(task_name, 0.0)
+
+    target_id = task_info.get("assigned_target_id")
+    if target_id is None:
+        target_id = getattr(agent, "assigned_target_id", None)
+    norm_obs[offset + 4] = 1.0 if target_id else 0.0
+
+    has_attack = any(str(command.get("cmd_type", "")).upper() == "ATTACK" for command in pending)
+    norm_obs[offset + 5] = 1.0 if has_attack else 0.0
+    return offset + COMMAND_OBS_DIM
