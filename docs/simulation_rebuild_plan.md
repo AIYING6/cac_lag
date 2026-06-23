@@ -221,7 +221,7 @@ tests/test_weapon_system.py
 - [x] 发射许可链与失败码一致（`WeaponSystem.try_launch` + `env.try_launch_missile`）
 - [x] 导弹状态机：`INACTIVE → LAUNCHED → HIT / MISS`（复用 legacy `MissileSimulator`）
 - [x] 发射 / 命中 / 脱靶事件经 EventBus 上报（`MISSILE_LAUNCHED` / `HIT` / `MISS`）
-- [ ] 重放可复现
+- [x] 重放可复现（`tests/test_weapon_system.py::TestMissileReplayReproducibility`）
 - [x] `pytest tests/test_weapon_system.py` + `test_jsbsim.py` 全绿
 
 ---
@@ -490,7 +490,7 @@ pytest tests/test_jsbsim.py -v
 |------|------|----------|------|
 | 1 仿真骨架 | 已完成 | 2026-06-09 | test_jsbsim 32 passed + test_scheduler 3 passed |
 | 2 统一配置 | 已完成 | | system_configs/ 已接入 env_base |
-| 3 武器导弹 | 已完成 | 2026-06-10 | try_launch 许可链 + Task 意图分离；46+ tests passed |
+| 3 武器导弹 | 已完成 | 2026-06-23 | try_launch 许可链 + 导弹重放可复现测试 |
 | 4 传感器感知 | 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
 | 5 Task 扩展 | 5a–5c+ 已完成（5d 可选轻量，Gate G5 ✅） | 2026-06-23 | 3v3/4v4 + 编队 + 指挥 + 协同执行 |
 | 6 训练与 Web | 未开始（可选） | | 非必须；CLI 训练已可用 |

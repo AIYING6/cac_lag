@@ -15,6 +15,119 @@ from envs.JSBSim.utils.utils import parse_config
 from envs.JSBSim.envs.singlecombat_env import SingleCombatEnv
 
 
+MISSILE_EVENT_TYPES = {
+    SimEventType.MISSILE_LAUNCHED.value,
+    SimEventType.MISSILE_HIT.value,
+    SimEventType.MISSILE_MISS.value,
+}
+
+
+def _seed_env(env, seed):
+    np.random.seed(seed)
+    env.seed(seed)
+    env.reset()
+    env.action_space.seed(seed)
+
+
+def _missile_event_snapshot(env):
+    return [
+        (
+            event["type"],
+            event.get("step"),
+            event.get("missile_uid"),
+            event.get("parent_uid"),
+            event.get("target_uid"),
+        )
+        for event in env._scheduler.event_bus.events
+        if event.get("type") in MISSILE_EVENT_TYPES
+    ]
+
+
+def _missile_state_snapshot(env, missile_uid):
+    missile = env._tempsims.get(missile_uid)
+    if missile is None:
+        return None
+    return {
+        "position": missile.get_position().copy(),
+        "status": WeaponSystem._status_value(missile),
+        "is_alive": missile.is_alive,
+        "is_done": missile.is_done,
+        "is_success": missile.is_success,
+    }
+
+
+def _record_missile_episode(env, *, seed, missile_uid, launch=True, max_steps=80):
+    _seed_env(env, seed)
+    if launch:
+        parent = env.agents[env.ego_ids[0]]
+        env.launch_missile(parent, parent.enemies[0], missile_uid)
+
+    actions_buf = []
+    missile_trace = []
+    obs_buf = []
+
+    for _ in range(max_steps):
+        missile_trace.append(_missile_state_snapshot(env, missile_uid))
+        actions = np.array([env.action_space.sample() for _ in range(env.num_agents)])
+        actions_buf.append(actions)
+        obs, *_ = env.step(actions)
+        obs_buf.append(np.array(obs, copy=True))
+        missile = env._tempsims.get(missile_uid)
+        if missile is not None and missile.is_done:
+            break
+
+    missile_trace.append(_missile_state_snapshot(env, missile_uid))
+    return {
+        "actions": actions_buf,
+        "missile_trace": missile_trace,
+        "obs": obs_buf,
+        "events": _missile_event_snapshot(env),
+        "remaining": env._weapon_system.get_remaining_missiles(),
+    }
+
+
+def _replay_missile_episode(env, *, seed, missile_uid, actions_buf, launch=True):
+    _seed_env(env, seed)
+    if launch:
+        parent = env.agents[env.ego_ids[0]]
+        env.launch_missile(parent, parent.enemies[0], missile_uid)
+
+    missile_trace = []
+    obs_buf = []
+    for actions in actions_buf:
+        missile_trace.append(_missile_state_snapshot(env, missile_uid))
+        obs, *_ = env.step(actions)
+        obs_buf.append(np.array(obs, copy=True))
+
+    missile_trace.append(_missile_state_snapshot(env, missile_uid))
+    return {
+        "missile_trace": missile_trace,
+        "obs": obs_buf,
+        "events": _missile_event_snapshot(env),
+        "remaining": env._weapon_system.get_remaining_missiles(),
+    }
+
+
+def _assert_missile_traces_equal(left, right):
+    assert len(left["missile_trace"]) == len(right["missile_trace"])
+    for step_idx, (a, b) in enumerate(zip(left["missile_trace"], right["missile_trace"])):
+        if a is None and b is None:
+            continue
+        assert a is not None and b is not None, f"missile missing at step {step_idx}"
+        assert a["status"] == b["status"], f"status mismatch at step {step_idx}"
+        assert a["is_alive"] == b["is_alive"]
+        assert a["is_done"] == b["is_done"]
+        assert a["is_success"] == b["is_success"]
+        assert np.linalg.norm(a["position"] - b["position"]) < 1e-8, (
+            f"position mismatch at step {step_idx}"
+        )
+    assert left["events"] == right["events"]
+    assert left["remaining"] == right["remaining"]
+    assert len(left["obs"]) == len(right["obs"])
+    for step_idx, (a, b) in enumerate(zip(left["obs"], right["obs"])):
+        assert np.linalg.norm(a - b) < 1e-8, f"obs mismatch at step {step_idx}"
+
+
 class TestMissileAdapter:
 
     def test_apply_missile_config_updates_legacy_fields(self):
@@ -198,3 +311,84 @@ class TestWeaponSystem:
         assert adapted._t_max == legacy._t_max
         assert adapted._Rc == legacy._Rc
         assert adapted._nyz_max == legacy._nyz_max
+
+
+class TestMissileReplayReproducibility:
+    """Gate G3: fixed seed + action replay yields identical missile trajectories."""
+
+    @pytest.mark.parametrize("seed", [0, 7, 42])
+    def test_single_combat_missile_replay(self, seed):
+        missile_uid = "M0001"
+        recorded = _record_missile_episode(
+            SingleCombatEnv("1v1/DodgeMissile/Selfplay"),
+            seed=seed,
+            missile_uid=missile_uid,
+        )
+        replayed = _replay_missile_episode(
+            SingleCombatEnv("1v1/DodgeMissile/Selfplay"),
+            seed=seed,
+            missile_uid=missile_uid,
+            actions_buf=recorded["actions"],
+        )
+        _assert_missile_traces_equal(recorded, replayed)
+
+    @pytest.mark.parametrize("scenario,seed", [
+        ("2v2/ShootMissile/HierarchySelfplay", 0),
+        ("3v3/ShootMissile/HierarchySelfplay", 2),
+    ])
+    def test_multi_combat_missile_replay(self, scenario, seed):
+        from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+
+        missile_uid = "M0001"
+        recorded = _record_missile_episode(
+            MultipleCombatEnv(scenario),
+            seed=seed,
+            missile_uid=missile_uid,
+        )
+        replayed = _replay_missile_episode(
+            MultipleCombatEnv(scenario),
+            seed=seed,
+            missile_uid=missile_uid,
+            actions_buf=recorded["actions"],
+        )
+        _assert_missile_traces_equal(recorded, replayed)
+
+    def test_try_launch_path_replay_matches_force_launch(self):
+        """try_launch and launch_missile should produce identical dynamics after launch."""
+        missile_uid = "M0002"
+        seed = 11
+        config = "1v1/DodgeMissile/Selfplay"
+
+        recorded_force = _record_missile_episode(
+            SingleCombatEnv(config),
+            seed=seed,
+            missile_uid=missile_uid,
+        )
+
+        env_try = SingleCombatEnv(config)
+        _seed_env(env_try, seed)
+        parent = env_try.agents[env_try.ego_ids[0]]
+        result = env_try.try_launch_missile(
+            parent,
+            parent.enemies[0],
+            missile_uid,
+            check_distance=False,
+            check_angle=False,
+            check_cooldown=False,
+        )
+        assert result.success
+
+        missile_trace = []
+        obs_buf = []
+        for actions in recorded_force["actions"]:
+            missile_trace.append(_missile_state_snapshot(env_try, missile_uid))
+            obs, *_ = env_try.step(actions)
+            obs_buf.append(np.array(obs, copy=True))
+        missile_trace.append(_missile_state_snapshot(env_try, missile_uid))
+        replayed_try = {
+            "missile_trace": missile_trace,
+            "obs": obs_buf,
+            "events": _missile_event_snapshot(env_try),
+            "remaining": env_try._weapon_system.get_remaining_missiles(),
+        }
+        _assert_missile_traces_equal(recorded_force, replayed_try)
