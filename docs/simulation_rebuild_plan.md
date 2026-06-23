@@ -357,6 +357,7 @@ tests/test_coordination.py
 | `3v3/NoWeapon/HierarchySelfplay` | MAPPO | `--use-selfplay` | ✅ |
 | `4v4/NoWeapon/Selfplay` | MAPPO | `--use-selfplay` | ✅ |
 | `3v3/ShootMissile/HierarchySelfplay` | MAPPO | `--use-selfplay` | ✅ |
+| `3v3/ShootMissile/CommandSelfplay` | MAPPO | `--use-selfplay`（传感器+编队+指挥+协同+导弹） | ✅ |
 | `1v1/ShootMissile/HierarchySelfplay` | PPO | `--use-selfplay --use-prior` | ✅ |
 | `1v1/DodgeMissile/vsBaseline` | PPO | （无 selfplay） | ✅ |
 
@@ -492,7 +493,7 @@ pytest tests/test_jsbsim.py -v
 | 2 统一配置 | 已完成 | | system_configs/ 已接入 env_base |
 | 3 武器导弹 | 已完成 | 2026-06-23 | try_launch 许可链 + 导弹重放可复现测试 |
 | 4 传感器感知 | 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
-| 5 Task 扩展 | 5a–5c+ 已完成（5d 可选轻量，Gate G5 ✅） | 2026-06-23 | 3v3/4v4 + 编队 + 指挥 + 协同执行 |
+| 5 Task 扩展 | 5a–5c+ 已完成（Gate G5 ✅，含 CommandSelfplay 冒烟） | 2026-06-23 | 3v3/4v4 + 编队 + 指挥 + 协同执行 |
 | 6 训练与 Web | 未开始（可选） | | 非必须；CLI 训练已可用 |
 
 ---
@@ -501,4 +502,4 @@ pytest tests/test_jsbsim.py -v
 
 **方案 = LAG 当地基 + CAC 文档当蓝图 + 六阶段增量重建 + 每阶段测试门禁。**
 
-当前入口：**阶段 5 已收口（5a–5c+）；5d 仅保留可选轻量扩展。后续可选阶段 6（训练增强 / Web），或长训验证 `CommandSelfplay` 全栈场景。**
+当前入口：**阶段 5 已完全收口（含 `3v3/ShootMissile/CommandSelfplay` Gate G5 冒烟）。后续可选阶段 6（训练增强 / Web），或对该场景做长训验证。**

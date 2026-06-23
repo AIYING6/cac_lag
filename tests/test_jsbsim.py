@@ -223,6 +223,8 @@ class TestJSBSimRunner:
         "--env-name MultipleCombat --algorithm-name mappo --scenario-name 3v3/NoWeapon/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp",
         "--env-name MultipleCombat --algorithm-name mappo --scenario-name 4v4/NoWeapon/Selfplay --use-selfplay --selfplay-algorithm fsp",
         "--env-name MultipleCombat --algorithm-name mappo --scenario-name 3v3/ShootMissile/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp",
+        # Gate G5: full CAC-aligned stack (sensor + formation + command + coordination + shoot)
+        "--env-name MultipleCombat --algorithm-name mappo --scenario-name 3v3/ShootMissile/CommandSelfplay --use-selfplay --selfplay-algorithm fsp",
         # Gate G5: use-prior on shoot task
         "--env-name SingleCombat --algorithm-name ppo --scenario-name 1v1/ShootMissile/HierarchySelfplay --use-selfplay --selfplay-algorithm fsp --use-prior",
     ])

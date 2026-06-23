@@ -53,6 +53,9 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
+# local test/debug output (pytest redirect, not CI artifacts)
+tests/_*.txt
+
 # Unit test / coverage reports
 htmlcov/
 .tox/
