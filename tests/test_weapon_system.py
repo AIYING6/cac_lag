@@ -108,7 +108,14 @@ def _replay_missile_episode(env, *, seed, missile_uid, actions_buf, launch=True)
     }
 
 
-def _assert_missile_traces_equal(left, right):
+def _assert_missile_traces_equal(
+    left,
+    right,
+    *,
+    missile_uid=None,
+    compare_obs=True,
+    compare_remaining=True,
+):
     assert len(left["missile_trace"]) == len(right["missile_trace"])
     for step_idx, (a, b) in enumerate(zip(left["missile_trace"], right["missile_trace"])):
         if a is None and b is None:
@@ -121,11 +128,20 @@ def _assert_missile_traces_equal(left, right):
         assert np.linalg.norm(a["position"] - b["position"]) < 1e-8, (
             f"position mismatch at step {step_idx}"
         )
-    assert left["events"] == right["events"]
-    assert left["remaining"] == right["remaining"]
-    assert len(left["obs"]) == len(right["obs"])
-    for step_idx, (a, b) in enumerate(zip(left["obs"], right["obs"])):
-        assert np.linalg.norm(a - b) < 1e-8, f"obs mismatch at step {step_idx}"
+
+    left_events = left["events"]
+    right_events = right["events"]
+    if missile_uid is not None:
+        left_events = [event for event in left_events if event[2] == missile_uid]
+        right_events = [event for event in right_events if event[2] == missile_uid]
+    assert left_events == right_events
+
+    if compare_remaining:
+        assert left["remaining"] == right["remaining"]
+    if compare_obs:
+        assert len(left["obs"]) == len(right["obs"])
+        for step_idx, (a, b) in enumerate(zip(left["obs"], right["obs"])):
+            assert np.linalg.norm(a - b) < 1e-8, f"obs mismatch at step {step_idx}"
 
 
 class TestMissileAdapter:
@@ -354,7 +370,11 @@ class TestMissileReplayReproducibility:
         _assert_missile_traces_equal(recorded, replayed)
 
     def test_try_launch_path_replay_matches_force_launch(self):
-        """try_launch and launch_missile should produce identical dynamics after launch."""
+        """try_launch and launch_missile produce identical dynamics for the scripted missile.
+
+        launch_missile bypasses ammo accounting, so task-level auto launches may diverge
+        later in the episode; only compare the scripted missile uid here.
+        """
         missile_uid = "M0002"
         seed = 11
         config = "1v1/DodgeMissile/Selfplay"
@@ -379,16 +399,20 @@ class TestMissileReplayReproducibility:
         assert result.success
 
         missile_trace = []
-        obs_buf = []
         for actions in recorded_force["actions"]:
             missile_trace.append(_missile_state_snapshot(env_try, missile_uid))
-            obs, *_ = env_try.step(actions)
-            obs_buf.append(np.array(obs, copy=True))
+            env_try.step(actions)
         missile_trace.append(_missile_state_snapshot(env_try, missile_uid))
         replayed_try = {
             "missile_trace": missile_trace,
-            "obs": obs_buf,
+            "obs": [],
             "events": _missile_event_snapshot(env_try),
             "remaining": env_try._weapon_system.get_remaining_missiles(),
         }
-        _assert_missile_traces_equal(recorded_force, replayed_try)
+        _assert_missile_traces_equal(
+            recorded_force,
+            replayed_try,
+            missile_uid=missile_uid,
+            compare_obs=False,
+            compare_remaining=False,
+        )
