@@ -4,7 +4,7 @@
 |------|------|
 | **文档版本** | v1.0 |
 | **验收日期** | 2026-06-24 |
-| **验收范围** | 仿真重建阶段 1–5 + CAC 迁移模块 Phase 0–3 |
+| **验收范围** | 仿真重建阶段 1–5 + 5f 评估层 + CAC 迁移模块 Phase 0–3 + 指标 Phase 1 数据面 |
 | **对标依据** | 《技术指标要求》；[simulation_rebuild_plan.md](./simulation_rebuild_plan.md) Gate G1–G5 |
 | **维护说明** | 各子模块细节见分册验收报告；本文档为投标/收口总览 |
 
@@ -14,7 +14,7 @@
 
 **LAG 仿真后端主线验收通过。**
 
-仓库已完成仿真骨架重建（阶段 1–5）及感知、通信、指挥三大 CAC 迁移模块的 Phase 0–3 交付。子系统专项测试 **62+ passed**（不含需 torch 的个别集成用例）；全量回归历史基线 **214 passed**（2026-06-24，`pytest tests/`）。
+仓库已完成仿真骨架重建（阶段 1–5）、评估层（5f）、感知/通信/指挥 CAC 迁移 Phase 0–3，以及《技术指标要求》Phase 1 统一数据面。子系统专项测试 **80+ passed**（评估 18 + 子系统 62）；quick 回归 **~35 passed**；全量回归历史基线 **214 passed**（2026-06-24，`pytest tests/`）。
 
 | 验收层级 | 结论 |
 |----------|------|
@@ -23,7 +23,9 @@
 | 通信模块 Phase 0–3 | **通过** → [communication_acceptance_report.md](./communication_acceptance_report.md) |
 | 指挥模块 Phase 0–3 | **通过** → [command_acceptance_report.md](./command_acceptance_report.md) |
 | 编队 / 路径 / 武器子系统 | **通过**（阶段 5 交付物） |
-| 整体验收（前端 UI / 实飞 / 11 架） | **部分通过**，见 §6 |
+| 评估层 E1–E3（5f） | **通过** → [assessment_acceptance_report.md](./assessment_acceptance_report.md) |
+| 统一数据面 ClusterSnapshot（指标 P1） | **通过** → [cluster_snapshot_schema.md](./cluster_snapshot_schema.md) |
+| 整体验收（前端 UI / 实飞 / 11 架 / 集群编排 P2） | **部分通过**，见 §6、§9 |
 
 ---
 
@@ -41,9 +43,12 @@
 | **路径规划** | 4 算法、指挥联动 |
 | **场景** | 2v2–5v5、CommandSelfplay、CommAcceptance、SensorSelfplay 等 |
 | **训练链路** | PPO/MAPPO、vec env、CLI 训练冒烟（未改维度假设） |
+| **评估** | E1 威胁 / E2 战场 / E3 效能、指挥联动、benchmark CSV |
+| **数据面** | `ClusterSnapshot` 导出、UDP 广播、≥20 信息条目 |
 
 ### 2.2 不纳入本次验收
 
+- 集群编排 `ClusterCoordinator`、3 任务 × 3 决策模式（指标 Phase 2）
 - Web 前端（实时地图、节点面板、通信/指挥控制面板）
 - 双机型图形化导入 UI（数据面已就绪，见指挥验收 §9）
 - 11 架集群场景（5v5 已验收）
@@ -62,6 +67,8 @@
 | 编队 | 本文 §4.4 | `3v3/NoWeapon/FormationSelfplay` 等 | `test_formation_system.py` | — |
 | 路径规划 | 本文 §4.5 | `2v2/NoWeapon/PatrolPathPlanning` | `test_path_planning.py` 8 passed | — |
 | 武器 | 本文 §4.6 | ShootMissile 系列 | `test_weapon_system.py` | — |
+| 评估 | [assessment_acceptance_report.md](./assessment_acceptance_report.md) | `3v3/NoWeapon/AssessmentAcceptance` | 18 passed | `scripts/demo/assessment_acceptance_demo.py` |
+| 数据面 | [cluster_snapshot_schema.md](./cluster_snapshot_schema.md) | 任意 CommandSelfplay 等 | `test_cluster_snapshot.py` | UDP 见通信演示 |
 
 **迁移计划（设计依据）：**
 
@@ -135,6 +142,30 @@
 | 发射许可链 | **通过** | `test_weapon_system.py` |
 | 导弹追踪与命中 | **通过** | `test_subsystems_integration.py` |
 
+### 4.7 评估层（5f，摘要）
+
+| 关键指标 | 结果 |
+|----------|------|
+| E1 威胁评分 + imminent + top_threats | **通过** |
+| E2 战场得分 + 阶段推荐 + 趋势 | **通过** |
+| E3 导弹/探测/杀伤效能统计 | **通过** |
+| 指挥读取战场分（RTB/交战） | **通过** |
+| benchmark `episodes.csv` 列导出 | **通过** |
+
+详见 [assessment_acceptance_report.md](./assessment_acceptance_report.md)。
+
+### 4.8 统一数据面（指标 Phase 1，摘要）
+
+| 关键指标 | 结果 |
+|----------|------|
+| `get_cluster_snapshot()` 每步导出 | **通过** |
+| 顶层字段 ≥20 条目 | **通过** |
+| 三类信息分类（感知/指挥/通信） | **通过** |
+| UDP 广播（可选） | **通过** |
+| 默认关闭对 step 无副作用 | **通过** |
+
+详见 [cluster_snapshot_schema.md](./cluster_snapshot_schema.md)。
+
 ---
 
 ## 5. 测试执行记录
@@ -171,8 +202,8 @@ pytest tests/ -v
 
 | 说明 | 详情 |
 |------|------|
-| torch DLL | 部分 Windows 环境 `test_3v3_comm_acceptance_reset_step` 因 torch 加载失败 skip/crash；非模块逻辑缺陷 |
-| 编队单元 | 个别 promotion 用例可能随编队 Phase 3 事件扩展需维护 |
+| torch DLL | 部分 Windows 环境 `test_3v3_comm_acceptance_reset_step` 因 torch 加载失败 skip；非模块逻辑缺陷 |
+| 编队事件 | `leader_lost` + `leader_promoted` 取代旧 `leader_changed`；`test_formation_system.py` 已对齐 |
 
 ---
 
@@ -226,6 +257,13 @@ python scripts/demo/command_acceptance_demo.py --config 5v5/NoWeapon/CommandAcce
 # 双机型
 python scripts/demo/command_acceptance_demo.py --config 5v5/NoWeapon/CommandMixedFleet --steps 10
 
+# 评估 E1–E3
+python scripts/demo/assessment_acceptance_demo.py --steps 20
+python scripts/demo/assessment_acceptance_demo.py --scenario 3v3/ShootMissile/AssessmentAcceptance --steps 50
+
+# benchmark 批量指标
+python scripts/benchmark/run_episodes.py --scenario 3v3/NoWeapon/AssessmentAcceptance --episodes 3 --experiment-id closure_smoke
+
 # UDP 通信联调（可选）
 python scripts/demo/comm_udp_listener.py
 python scripts/demo/comm_acceptance_demo.py --config 3v3/NoWeapon/CommAcceptance --udp --steps 10
@@ -233,17 +271,21 @@ python scripts/demo/comm_acceptance_demo.py --config 3v3/NoWeapon/CommAcceptance
 
 ---
 
-## 9. 遗留项（Phase 4+）
+## 9. 遗留项（已冻结，不继续开发）
 
-| 优先级 | 事项 | 参考 |
-|--------|------|------|
-| P0 | 实时电子地图 + 任务设定 | command 验收 §8 |
-| P0 | 节点面板（感知/通信/指挥） | 各分册 §8 |
-| P0 | 双机型导入 UI + yaml/json 上传 | command 验收 §9 |
-| P1 | 11v11 指挥验收场景 | command 迁移计划 |
-| P1 | 通信/指挥 UDP 快照扩展 | comm `udp_bridge` |
-| P2 | IRST/RWR/MAWS | perception 迁移计划 |
-| P2 | ▲ 实飞检测报告 | 外场 |
+> **2026-06-24 项目收尾决定：** 仿真后端按当前交付物冻结；以下项保留为后续可选工作，**不在本阶段实施**。
+
+| 优先级 | 事项 | 参考 | 状态 |
+|--------|------|------|------|
+| — | 集群编排 Phase 2（3 任务 × 3 决策） | [technical_requirements_implementation_plan.md](./technical_requirements_implementation_plan.md) | **冻结** |
+| — | RL 双轨 `flight_mode` Phase 3 | 同上 | **冻结** |
+| P0 | 实时电子地图 + 任务设定 | command 验收 §8 | 待前端 |
+| P0 | 节点面板（感知/通信/指挥） | 各分册 §8 | 待前端 |
+| P0 | 双机型导入 UI + yaml/json 上传 | command 验收 §9 | 待前端 |
+| P1 | 11v11 指挥验收场景 | command 迁移计划 | 可选 |
+| P1 | 通信/指挥 UDP 快照扩展 | comm `udp_bridge` | 部分已有 |
+| P2 | IRST/RWR/MAWS | perception 迁移计划 | 可选 |
+| P2 | ▲ 实飞检测报告 | 外场 | 承诺函 |
 
 ---
 
@@ -268,10 +310,17 @@ python scripts/demo/comm_acceptance_demo.py --config 3v3/NoWeapon/CommAcceptance
 | **分册** | [perception_acceptance_report.md](./perception_acceptance_report.md) |
 | | [communication_acceptance_report.md](./communication_acceptance_report.md) |
 | | [command_acceptance_report.md](./command_acceptance_report.md) |
+| | [assessment_acceptance_report.md](./assessment_acceptance_report.md) |
 | **计划** | [simulation_rebuild_plan.md](./simulation_rebuild_plan.md) |
+| | [technical_requirements_implementation_plan.md](./technical_requirements_implementation_plan.md)（Phase 2+ 已冻结） |
+| | [maintenance_runbook.md](./maintenance_runbook.md) |
+| | [delivery_closure.md](./delivery_closure.md)（收尾清单） |
 | | `*_cac_migration_plan.md` |
 | **接口** | [comm_network_schema.md](./comm_network_schema.md) |
 | | [comm_message_catalog.md](./comm_message_catalog.md) |
+| | [cluster_snapshot_schema.md](./cluster_snapshot_schema.md) |
+| | [experiment_data_schema.md](./experiment_data_schema.md) |
+| | [subsystem_config_cheatsheet.md](./subsystem_config_cheatsheet.md) |
 
 ## 附录 B：一键子系统回归
 

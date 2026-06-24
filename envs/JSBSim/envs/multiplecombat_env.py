@@ -2,7 +2,12 @@ import numpy as np
 from typing import Tuple, Dict, Any
 from .env_base import BaseEnv
 from ..core.step_context import StepContext
-from ..tasks.multiplecombat_task import HierarchicalMultipleCombatShootTask, HierarchicalMultipleCombatTask, MultipleCombatTask
+from ..tasks.multiplecombat_task import (
+    HierarchicalMultipleCombatShootTask,
+    HierarchicalMultipleCombatTask,
+    MultipleCombatShootTask,
+    MultipleCombatTask,
+)
 
 
 class MultipleCombatEnv(BaseEnv):
@@ -24,6 +29,8 @@ class MultipleCombatEnv(BaseEnv):
             self.task = MultipleCombatTask(self.config)
         elif taskname == 'hierarchical_multiplecombat':
             self.task = HierarchicalMultipleCombatTask(self.config)
+        elif taskname == 'multiplecombat_shoot':
+            self.task = MultipleCombatShootTask(self.config)
         elif taskname == 'hierarchical_multiplecombat_shoot':
             self.task = HierarchicalMultipleCombatShootTask(self.config)
         else:
@@ -100,5 +107,8 @@ class MultipleCombatEnv(BaseEnv):
         for agent_id in self.agents.keys():
             done, info = self.task.get_termination(self, agent_id, info)
             dones[agent_id] = [done]
+
+        info = self._apply_effectiveness_tracking(ctx, dones, info)
+        info = self._publish_cluster_snapshot(info)
 
         return self._pack(obs), self._pack(share_obs), self._pack(rewards), self._pack(dones), info

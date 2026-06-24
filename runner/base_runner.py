@@ -1,7 +1,6 @@
 import os
 import sys
 import csv
-import wandb
 import torch
 import numpy as np
 sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -48,6 +47,8 @@ class Runner(object):
         self.model_dir = self.all_args.model_dir
         self.run_dir = config["run_dir"]
         if self.use_wandb:
+            import wandb
+
             self.save_dir = str(wandb.run.dir)
         else:
             self.save_dir = str(self.run_dir)
@@ -118,6 +119,8 @@ class Runner(object):
 
     def log_info(self, infos, total_num_steps):
         if self.use_wandb:
+            import wandb
+
             for k, v in infos.items():
                 wandb.log({k: v}, step=total_num_steps)
         else:

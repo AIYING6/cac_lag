@@ -18,9 +18,11 @@ def main() -> None:
     while True:
         data, addr = sock.recvfrom(65535)
         payload = json.loads(data.decode("utf-8"))
-        step = payload.get("step_index")
+        step = payload.get("step_index", payload.get("step"))
+        schema = payload.get("schema_version", "legacy")
         agents = list((payload.get("comm_network") or {}).keys())
-        print(f"[step {step}] from {addr}: agents={agents}")
+        field_count = len(payload)
+        print(f"[step {step}] schema={schema} fields={field_count} agents={agents}")
 
 
 if __name__ == "__main__":

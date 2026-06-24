@@ -4,6 +4,8 @@
 > **对标来源：** `【技术指标要求】.docx`（节点面板、总体功能指标、软件仿真系统★/▲条款）。  
 > **实施前提：** 感知 / 通信 / 编队 / 指挥 / 路径规划等**基本功能稳定**后再按本文推进集群编排层与平台层。  
 > **设计原则：** 不照搬 CAC 外置 Runner 集群链路；仿真内 Coordinator 流水线 + 可选 RL 飞控双模式。
+>
+> **收尾状态（2026-06-24）：** Phase 1（统一数据面）已完成并验收；**Phase 2 及以后暂停实施**，不在当前交付范围。详见 [delivery_closure.md](delivery_closure.md)。
 
 **关联文档：**
 
@@ -75,8 +77,8 @@ perception(+communication) → formation → command → path_planning
 
 | 序号 | 条款摘要 | 优先级 | 实现模块 | LAG 状态 | 实施 Phase |
 |------|----------|--------|----------|----------|----------|
-| 1-1 | 网络信息需求分类 ≥3 类 | ★ | `message_schema` 分类 + 文档 | ⏸ | P1 |
-| 1-2 | 统一数据标准，信息条目 >20 | ★ | `ClusterSnapshot` JSON Schema | ⏸ | P1 |
+| 1-1 | 网络信息需求分类 ≥3 类 | ★ | `message_schema` 分类 + 文档 | ✅ | P1 |
+| 1-2 | 统一数据标准，信息条目 >20 | ★ | `ClusterSnapshot` JSON Schema | ✅ | P1 |
 | 1-3 | 决策快速闭环模式 >2 种；3 预设任务 | ★ | `cluster/decision_mode` + `tracking_modes` | ⏸ | P2 |
 | 1-4 | 探测 ≥10km，同时 ≥10 目标 | ▲ | `radar_config` + 场景 yaml | ⏸ | P2 |
 | 1-5 | 探测误差（水平±1m，垂直±0.5m，速度±0.5m/s） | — | `perception/measurement.py` | ❌ | P2 |
@@ -107,7 +109,7 @@ perception(+communication) → formation → command → path_planning
 | 总体 2 实时态势 → 方案 + 时间指标 | command + cluster.metrics | ⏸ | P2 |
 | 总体 3★ 地面站受限时机间自组网完成任务 | comm mesh + 规则决策 | ⏸ | P2 |
 | 总体 4 无中心抗损、补位、断链返航 | formation + reposition + link_policy | ✅ | — |
-| 总体 5 统一任务态势图 | `ClusterSnapshot` | ❌ | P1 |
+| 总体 5 统一任务态势图 | `ClusterSnapshot` | ✅ P1 | P4 UI |
 | 总体 8 三维态势、链路、任务进度 | Web 前端 | ❌ | P4 |
 | 总体 9 有效识别目标 | EO + recognition | ⏸ | P2 |
 
@@ -301,23 +303,23 @@ action_high_level_weight: 0.0             # rule_only: 0；rl_blend: 0.3~0.5
 
 ## 7. 分阶段实施路线
 
-> **当前阶段：** 完善基本功能（§8 前置清单），**本文 P1 及以后暂不实施**。
+> **当前阶段：** 基本功能已稳定；**Phase 1 已完成**；Phase 2+ **已冻结**（见 [delivery_closure.md](delivery_closure.md)）。
 
 ### Phase 0 — 基本功能稳定（当前工作，阻塞后续）
 
 见 §8。完成后更新 [command_acceptance_report.md](command_acceptance_report.md) 等子报告。
 
-### Phase 1 — 统一数据面（约 1 周）
+### Phase 1 — 统一数据面（约 1 周）✅ 2026-06-24
 
-| 任务 | 交付物 |
-|------|--------|
-| 定义 `ClusterSnapshot` JSON Schema | `docs/cluster_snapshot_schema.md` |
-| `env` 每步导出 snapshot | `env_base.get_cluster_snapshot()` |
-| 三类信息分类标注 | 更新 `comm_message_catalog.md` |
-| UDP 广播 snapshot | 扩展 `communication/transport/udp_bridge.py` |
-| 单元测试 | `tests/test_cluster_snapshot.py` |
+| 任务 | 交付物 | 状态 |
+|------|--------|------|
+| 定义 `ClusterSnapshot` JSON Schema | `docs/cluster_snapshot_schema.md` | ✅ |
+| `env` 每步导出 snapshot | `env_base.get_cluster_snapshot()` | ✅ |
+| 三类信息分类标注 | `comm_message_catalog.md` + schema §2 | ✅ |
+| UDP 广播 snapshot | `udp_bridge.py` + 步末 `_publish_cluster_snapshot` | ✅ |
+| 单元测试 | `tests/test_cluster_snapshot.py` | ✅ |
 
-**验收：** snapshot 字段 ≥20；UDP 客户端可解析；与现有 step 无副作用。
+**验收：** snapshot 顶层字段 ≥20；UDP 客户端可解析；默认关闭对 step 无副作用。
 
 ### Phase 2 — 集群编排层（约 2 周）
 
@@ -446,3 +448,4 @@ action_high_level_weight: 0.0             # rule_only: 0；rl_blend: 0.3~0.5
 | 版本 | 日期 | 说明 |
 |------|------|------|
 | v0.1 | 2026-06-24 | 初稿：指标映射、双轨 RL、分阶段计划、前置阻塞条件 |
+| v0.2 | 2026-06-24 | Phase 1 完成；Phase 2+ 冻结，项目收尾 |

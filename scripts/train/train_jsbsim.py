@@ -2,7 +2,6 @@
 import sys
 import os
 import traceback
-import wandb
 import socket
 import torch
 import random
@@ -121,6 +120,8 @@ def main(args):
 
     # wandb
     if all_args.use_wandb:
+        import wandb
+
         run = wandb.init(config=all_args,
                          project=all_args.env_name,
                          notes=socket.gethostname(),

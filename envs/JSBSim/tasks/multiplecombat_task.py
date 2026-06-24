@@ -162,14 +162,10 @@ class MultipleCombatTask(SingleCombatTask):
 class HierarchicalMultipleCombatTask(MultipleCombatTask):
     
     def __init__(self, config: str):
-        import torch
-
-        from ..model.baseline_actor import BaselineActor
+        from ..model.baseline_loader import load_baseline_actor
 
         super().__init__(config)
-        self.lowlevel_policy = BaselineActor()
-        self.lowlevel_policy.load_state_dict(torch.load(get_root_dir() + '/model/baseline_model.pt', map_location=torch.device('cpu'), weights_only=True))
-        self.lowlevel_policy.eval()
+        self.lowlevel_policy = load_baseline_actor()
         self.norm_delta_altitude = np.array([0.1, 0, -0.1])
         self.norm_delta_heading = np.array([-np.pi / 6, -np.pi / 12, 0, np.pi / 12, np.pi / 6])
         self.norm_delta_velocity = np.array([0.05, 0, -0.05])
@@ -303,6 +299,56 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
                 continue
             target_list = list(map(lambda x: x.get_position() - agent.get_position(), agent.enemies))
             target_distance = list(map(np.linalg.norm, target_list))
+            target_index = int(np.argmin(target_distance))
+            remaining = env._weapon_system.get_remaining_count(agent_id)
+            new_missile_uid = agent_id + str(remaining)
+            env.try_launch_missile(agent, agent.enemies[target_index], new_missile_uid)
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
+
+
+class MultipleCombatShootTask(MultipleCombatTask):
+    """Multi-agent shoot without hierarchical baseline (no torch dependency)."""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.max_attack_angle = getattr(self.config, "max_attack_angle", 180)
+        self.max_attack_distance = getattr(self.config, "max_attack_distance", np.inf)
+        self.min_attack_interval = getattr(self.config, "min_attack_interval", 125)
+        self.reward_functions = [
+            PostureReward(self.config),
+            MissilePostureReward(self.config),
+            AltitudeReward(self.config),
+            EventDrivenReward(self.config),
+        ]
+
+    def load_action_space(self):
+        self.action_space = spaces.MultiDiscrete([41, 41, 41, 30, 2])
+
+    def reset(self, env):
+        self._shoot_action = {agent_id: False for agent_id in env.agents.keys()}
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
+        return super().reset(env)
+
+    @property
+    def remaining_missiles(self):
+        return self._env_weapon_remaining
+
+    def normalize_action(self, env, agent_id, action):
+        self._shoot_action[agent_id] = action[4] > 0
+        return super().normalize_action(env, agent_id, action[:4])
+
+    def step(self, env):
+        from ..systems.command import should_allow_rl_shoot
+
+        self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
+        SingleCombatTask.step(self, env)
+        for agent_id, agent in env.agents.items():
+            if not (agent.is_alive and self._shoot_action[agent_id]):
+                continue
+            if not should_allow_rl_shoot(env, agent):
+                continue
+            target_list = [enemy.get_position() - agent.get_position() for enemy in agent.enemies]
+            target_distance = [np.linalg.norm(delta) for delta in target_list]
             target_index = int(np.argmin(target_distance))
             remaining = env._weapon_system.get_remaining_count(agent_id)
             new_missile_uid = agent_id + str(remaining)

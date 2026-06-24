@@ -109,12 +109,25 @@ class TestFormationManagerUnit:
         assert wing_b.formation_leader is wing_a
         assert ctx.info["formation"]["A0200"]["role"] == "LEADER"
         assert ctx.info["formation"]["A0200"]["leader"] == "A0200"
-        assert ctx.info["formation_events"] == [{
-            "formation_id": "red_a",
-            "type": "leader_changed",
-            "old_leader": "A0100",
-            "new_leader": "A0200",
-        }]
+        assert ctx.info["formation_events"] == [
+            {
+                "type": "leader_lost",
+                "formation_id": "red_a",
+                "uid": "A0100",
+            },
+            {
+                "type": "leader_promoted",
+                "formation_id": "red_a",
+                "uid": "A0200",
+                "previous_leader": "A0100",
+            },
+            {
+                "formation_id": "red_a",
+                "type": "leader_changed",
+                "old_leader": "A0100",
+                "new_leader": "A0200",
+            },
+        ]
 
     def test_disabled_skips_info(self):
         leader = _MockAircraft("A0100")

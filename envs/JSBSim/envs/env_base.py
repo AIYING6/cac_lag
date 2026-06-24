@@ -2,7 +2,7 @@ import time
 import gymnasium
 from gymnasium.utils import seeding
 import numpy as np
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, Optional
 from ..core.simulatior import AircraftSimulator, BaseSimulator
 from ..core.scheduler import SimulationScheduler
 from ..core.step_context import StepContext
@@ -13,6 +13,8 @@ from ..systems.perception import PerceptionCoordinator
 from ..systems.formation import FormationManager, FormationRole
 from ..systems.command import CommandCoordinator, reset_agent_coordination_state
 from ..systems.path_planning import PathPlanningCoordinator
+from ..systems.assessment import AssessmentCoordinator
+from ..systems.effectiveness import CombatEffectivenessTracker
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
 
@@ -72,6 +74,13 @@ class BaseEnv(gymnasium.Env):
         self._formation_manager = FormationManager.from_system_configs(self.system_configs)
         self._command_coordinator = CommandCoordinator.from_system_configs(self.system_configs)
         self._path_planning_coordinator = PathPlanningCoordinator.from_system_configs(self.system_configs)
+        self._assessment_coordinator = AssessmentCoordinator.from_system_configs(self.system_configs)
+        combat = self.system_configs.get_combat()
+        self._effectiveness_tracker = (
+            CombatEffectivenessTracker.from_system_configs(self.system_configs)
+            if bool(getattr(combat, "enable_effectiveness_eval", False))
+            else None
+        )
 
     def uses_coordinated_pipeline(self) -> bool:
         combat = self.system_configs.get_combat()
@@ -97,6 +106,10 @@ class BaseEnv(gymnasium.Env):
             self._command_coordinator.reset(self)
         if hasattr(self, "_path_planning_coordinator"):
             self._path_planning_coordinator.reset(self)
+        if hasattr(self, "_assessment_coordinator"):
+            self._assessment_coordinator.reset(self)
+        if self._effectiveness_tracker is not None:
+            self._effectiveness_tracker.reset(self)
         combat = self.system_configs.get_combat()
         for sim in getattr(self, "_jsbsims", {}).values():
             reset_agent_coordination_state(sim, combat)
@@ -263,7 +276,50 @@ class BaseEnv(gymnasium.Env):
             reward, info = self.task.get_reward(self, agent_id, info)
             rewards[agent_id] = [reward]
 
+        info = self._apply_effectiveness_tracking(ctx, dones, info)
+        info = self._publish_cluster_snapshot(info)
+
         return self._pack(obs), self._pack(rewards), self._pack(dones), info
+
+    def get_cluster_snapshot(self, info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Unified data-plane JSON for visualization / UDP / acceptance demos."""
+        from ..systems.cluster.snapshot import build_cluster_snapshot
+
+        source = info if info is not None else getattr(self, "_step_info", None)
+        return build_cluster_snapshot(self, source or {})
+
+    def _publish_cluster_snapshot(self, info: Dict[str, Any]) -> Dict[str, Any]:
+        combat = self.system_configs.get_combat()
+        snapshot = self.get_cluster_snapshot(info)
+        if bool(getattr(combat, "enable_cluster_snapshot", False)):
+            info["cluster_snapshot"] = snapshot
+        if bool(getattr(combat, "comm_udp_enabled", False)) and hasattr(self, "_perception_coordinator"):
+            bridge = self._perception_coordinator._communication.get_udp_bridge()
+            bridge.send_snapshot(
+                step_index=int(snapshot.get("step", self.current_step)),
+                comm_network=snapshot.get("comm_network") or {},
+                comm_messages=snapshot.get("comm_messages"),
+                cluster_snapshot=snapshot,
+            )
+        return info
+
+    def _apply_effectiveness_tracking(self, ctx: StepContext, dones: Dict[str, Any], info: Dict[str, Any]) -> Dict[str, Any]:
+        if self._effectiveness_tracker is None:
+            return info
+        events = self._scheduler.event_bus.drain()
+        self._effectiveness_tracker.process_events(events)
+        self._effectiveness_tracker.update_step(self, ctx)
+        episode_done = any(dones[agent_id][0] for agent_id in dones)
+        if not episode_done and self.current_step >= int(getattr(self, "max_steps", 0)):
+            episode_done = True
+        combat = self.system_configs.get_combat()
+        report_interval = int(getattr(combat, "effectiveness_report_interval", 0))
+        if episode_done or (report_interval > 0 and self.current_step % report_interval == 0):
+            info["effectiveness"] = self._effectiveness_tracker.get_summary(
+                self,
+                episode_done=episode_done,
+            )
+        return info
 
     def get_system_status(self) -> Dict[str, Any]:
         """Compact snapshot of enabled subsystems (CAC-style debug API)."""
@@ -274,13 +330,24 @@ class BaseEnv(gymnasium.Env):
             "num_agents": len(self.agents),
             "features_enabled": {
                 "sensor_system": bool(getattr(combat, "enable_sensor_system", False)),
+                "sensor_fusion": bool(getattr(combat, "enable_sensor_fusion", True)),
                 "communication": bool(getattr(combat, "enable_communication", False)),
+                "comm_mesh": bool(getattr(combat, "enable_comm_mesh", True)),
+                "comm_udp": bool(getattr(combat, "comm_udp_enabled", False)),
                 "situation_awareness": bool(getattr(combat, "enable_situation_awareness", False)),
+                "measurement_noise": bool(getattr(combat, "enable_measurement_noise", False)),
                 "formation_system": bool(getattr(combat, "enable_formation_system", False)),
                 "command_decision": bool(getattr(combat, "enable_command_decision", False)),
-                "action_blender": bool(getattr(combat, "enable_action_blender", False)),
+                "task_plan_output": bool(getattr(combat, "enable_task_plan_output", True)),
                 "auto_command_execution": bool(getattr(combat, "enable_auto_command_execution", False)),
+                "action_blender": bool(getattr(combat, "enable_action_blender", False)),
                 "path_planning": bool(getattr(combat, "enable_path_planning", False)),
+                "threat_assessment": bool(getattr(combat, "enable_threat_assessment", False)),
+                "battlefield_assessment": bool(getattr(combat, "enable_battlefield_assessment", False)),
+                "command_use_battlefield": bool(getattr(combat, "command_use_battlefield_assessment", False)),
+                "effectiveness_eval": bool(getattr(combat, "enable_effectiveness_eval", False)),
+                "cluster_snapshot": bool(getattr(combat, "enable_cluster_snapshot", False)),
+                "fuel_termination": bool(getattr(combat, "enable_fuel_termination", False)),
             },
             "engagement_rule": getattr(combat, "engagement_rule", "WEAPONS_FREE"),
             "comm_max_range_m": float(getattr(combat, "comm_max_range_m", 200000.0)),

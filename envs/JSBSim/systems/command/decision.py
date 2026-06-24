@@ -62,6 +62,23 @@ def situation_from_info(agent_uid: str, ctx) -> dict:
     return dict(ctx.info.get("situation", {}).get(agent_uid, {}))
 
 
+def battlefield_from_info(agent, ctx) -> dict:
+    """Resolve team battlefield snapshot for a leader agent."""
+    battlefield = ctx.info.get("battlefield", {})
+    if not battlefield:
+        return {}
+
+    uid_block = battlefield.get(agent.uid)
+    if isinstance(uid_block, dict):
+        return dict(uid_block)
+
+    team_color = str(getattr(agent, "color", ""))
+    team_block = battlefield.get(team_color)
+    if isinstance(team_block, dict):
+        return dict(team_block)
+    return {}
+
+
 class CommandDecisionSystem:
     """Generate tactical commands for formation leaders from situation + formation info."""
 
@@ -74,6 +91,10 @@ class CommandDecisionSystem:
         self._low_health_threshold = float(getattr(combat, "command_low_health_threshold", 0.3))
         self._engagement_rule = EngagementRule.from_string(
             getattr(combat, "engagement_rule", "WEAPONS_FREE")
+        )
+        self._use_battlefield = bool(getattr(combat, "command_use_battlefield_assessment", False))
+        self._battlefield_withdraw_score = float(
+            getattr(combat, "command_battlefield_withdraw_score", -0.3)
         )
         self._enable_task_plan = bool(getattr(combat, "enable_task_plan_output", True))
         default_phase_s = float(getattr(combat, "command_plan_default_phase_duration_s", 60.0))
@@ -202,15 +223,34 @@ class CommandDecisionSystem:
         if enemies:
             distances = [float(np.linalg.norm(enemy.get_position() - leader.get_position())) for enemy in enemies]
             context.min_enemy_distance = min(distances)
+
+        battlefield = battlefield_from_info(leader, ctx)
+        if battlefield:
+            context.overall_score = float(battlefield.get("overall_score", 0.0))
+            context.recommended_phase = str(battlefield.get("recommended_phase", "patrol"))
+            context.battlefield_advantage = battlefield.get("advantage")
+            if battlefield.get("imminent_threat"):
+                context.has_missile_warning = True
         return context
 
     def _strategic_decision(self, context: DecisionContext) -> str:
         if context.has_missile_warning:
             return "evade"
+        if self._use_battlefield and context.recommended_phase == "withdrawal":
+            return "rtb"
+        if self._use_battlefield and context.recommended_phase == "defensive":
+            if context.missiles_remaining <= 0 or (
+                context.overall_score is not None
+                and context.overall_score < self._battlefield_withdraw_score
+            ):
+                return "defend"
         if context.health_norm < self._low_health_threshold:
             return "rtb"
         if self._engagement_rule == EngagementRule.WEAPONS_HOLD:
             return "patrol"
+        if self._use_battlefield and context.recommended_phase in ("engagement", "pursuit"):
+            if context.missiles_remaining > 0 and context.attack_window_open:
+                return "engage"
         if context.threat_level >= self._critical_threat_level:
             return "engage" if context.missiles_remaining > 0 else "defend"
         if context.threat_level >= 2 and context.attack_window_open:

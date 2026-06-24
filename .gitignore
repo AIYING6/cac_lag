@@ -122,6 +122,9 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
+# Local benchmark / smoke experiment outputs (regenerate via scripts/benchmark/)
+experiments/
+
 # Environments
 .env
 .venv

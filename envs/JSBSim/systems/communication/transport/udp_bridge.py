@@ -29,15 +29,22 @@ class CommUdpBridge:
         step_index: int,
         comm_network: Dict[str, Any],
         comm_messages: Optional[Dict[str, Any]] = None,
+        cluster_snapshot: Optional[Dict[str, Any]] = None,
     ) -> bool:
         if not self.enabled:
             return False
 
-        payload = {
-            "step_index": step_index,
-            "comm_network": comm_network,
-            "comm_messages": comm_messages or {},
-        }
+        if cluster_snapshot is not None:
+            payload = dict(cluster_snapshot)
+            payload.setdefault("step_index", step_index)
+            payload.setdefault("comm_network", comm_network)
+            payload.setdefault("comm_messages", comm_messages or {})
+        else:
+            payload = {
+                "step_index": step_index,
+                "comm_network": comm_network,
+                "comm_messages": comm_messages or {},
+            }
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
         if self._socket is None:

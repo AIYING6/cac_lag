@@ -166,12 +166,6 @@ class CommunicationCoordinator:
         self._message_log.ingest_collected(collected)
         self._last_messages = self._message_log.snapshot(agent_uids)
         ctx.info["comm_messages"] = self._last_messages
-
-        self._udp_bridge.send_snapshot(
-            step_index=ctx.step_index,
-            comm_network=self._last_network,
-            comm_messages=self._last_messages,
-        )
         return self._last_messages
 
     def apply_link_policy(self, env, ctx) -> None:

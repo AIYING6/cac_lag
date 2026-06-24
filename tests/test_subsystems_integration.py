@@ -333,6 +333,7 @@ class TestMissileIntegration:
         assert missile.is_alive
         assert missile.get_position() is not None
 
+    @pytest.mark.torch
     def test_2v2_shoot_sensor_launch_and_detect_missile(self):
         env = MultipleCombatEnv("2v2/ShootMissile/SensorSelfplay")
         assert env._perception_coordinator.enabled
@@ -370,6 +371,7 @@ class TestMissileIntegration:
         assert terminal_events, "weapon pipeline should emit HIT or MISS after launch"
 
 
+@pytest.mark.torch
 class TestMultiCombatMissileLifecycle:
 
     @pytest.mark.parametrize("scenario", MULTI_SHOOT_SCENARIOS)

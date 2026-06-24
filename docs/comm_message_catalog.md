@@ -4,6 +4,18 @@ Standard types: `envs/JSBSim/systems/communication/message_schema.py` — **34**
 
 Runtime output: `ctx.info["comm_messages"][agent_uid]` (rolling deque, max **20** entries per agent), finalized at end of each simulation step.
 
+Aggregated export: [cluster_snapshot_schema.md](./cluster_snapshot_schema.md) → `comm_messages` inside `ClusterSnapshot`.
+
+## Three-way classification (技术指标 1-1)
+
+| 类 | 标识 | 本目录 `category` 映射 |
+|----|------|------------------------|
+| **感知类** | `perception` | `situation` |
+| **指挥类** | `command` | `command`, `weapon` |
+| **通信类** | `communication` | `position`, `status`, `request`, `network` |
+
+`ClusterSnapshot` 感知/指挥/通信字段对照见 schema 文档 §2。
+
 ## Field shape
 
 | Field | Description |

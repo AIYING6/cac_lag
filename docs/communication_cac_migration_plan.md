@@ -3,9 +3,8 @@
 > 目标：对标《技术指标要求》与 CAC `03_sensor_communication_situation.md`，在 LAG 六模块架构下补齐**通信网络**能力（不仅是感知侧战术数据链）。  
 > 原则：**先满足 ★/▲ 验收条款的数据面与可演示能力，再扩展 UI 与实飞**；优先移植 CAC 已验证逻辑，避免重复造轮子。
 
-> **完成度快照（2025-06）：** Phase 0–3 ✅（仿真后端）；Phase 4 未开始（前端 / 实飞）。  
-> **缺口 ↔ Phase 对照：** 见 [§10](#10-缺口清单--phase-对照)（6 项主要缺口）。  
-> **当前验收场景：** `envs/JSBSim/configs/3v3/NoWeapon/CommAcceptance.yaml`（2 km）；感知场景 `SensorSelfplay.yaml`
+> **完成度快照（2026-06-24）：** Phase 0–3 ✅（仿真后端，见 [communication_acceptance_report.md](./communication_acceptance_report.md)）；Phase 4 未开始（前端 / 实飞）。  
+> **维护说明：** §1.1 现状表以验收报告为准；本节历史 ❌ 条目已在 2026-06 后端交付中补齐。
 
 ---
 
@@ -18,17 +17,18 @@
 | 队友雷达 contact 共享 | ✅ | `datalink.py` → `TeamDatalink` |
 | 链路质量模型（up/degraded/down） | ✅ | `link_quality.py` → `CommLinkMonitor` |
 | 时延 / 丢包 / 距离 / 干扰 | ✅ | `comm_latency_ms`、`comm_packet_loss`、`comm_jamming` |
+| 高/低时延模式 | ✅ | `latency_mode.py` + `comm_latency_mode` |
 | 通信中断 → 共享航迹 TTL 衰减 | ✅ | `datalink.share()` + `sensor_system.decay_shared_tracks()` |
-| 每步 `comm_network` 快照 | ✅ | `PerceptionCoordinator.update()` → `ctx.info["comm_network"]` |
+| 每步 `comm_network` 快照 | ✅ | `CommunicationCoordinator` → `ctx.info["comm_network"]` |
 | 编队态势共享（独立通道） | ✅ | `formation/formation_manager.py` → `FormationDatalink` |
-| 通信协调器（独立模块入口） | ❌ | 逻辑挂在 `PerceptionCoordinator` 内 |
-| 高/低时延模式 | ❌ | 仅有单一 `comm_latency_ms` |
-| 多跳 / 自组网路由 | ❌ | 仅预定义 `partners` 点对点 |
-| 通信中断 → 自动返航 | ❌ | 中断只影响共享航迹 |
-| UDP/socket 对外数据接口 | ❌ | 仅有 Tacview 渲染 socket |
-| 信息标准（≥20 条目） | ✅ | `message_schema.py` + `message_events.py` → `comm_messages` |
+| 通信协调器（独立模块入口） | ✅ | `communication/coordinator.py` |
+| 多跳 / 自组网路由 | ✅ | `mesh_router.py` + `enable_comm_mesh` |
+| 地面站受限模型 | ✅ | `enable_ground_station_link` + `ground_station_link_down` |
+| 通信中断 → 自动返航 | ✅ | `command/reposition.py` + `comm_rtb_on_link_down_s` |
+| UDP/socket 对外数据接口 | ✅ | `transport/udp_bridge.py` + `ClusterSnapshot` |
+| 信息标准（≥20 条目） | ✅ | `message_schema.py` + `message_events.py` → 38 种消息 |
 | 通信控制面板（UI） | ❌ | 待前端对接 |
-| 视频流回传 | ❌ | 仅有 EO `video_feed_id` 占位 |
+| 视频流回传 | ⏸ | EO `video_feed_id` 占位 |
 | 实飞通信 ≥2 km | ❌ | 实飞环节，非仿真仓库 |
 
 ### 1.2 CAC 可借鉴源（`D:\CAC\envs\JSBSim\`）
@@ -46,17 +46,17 @@
 | 条款 | 要求 | 优先级 | 当前状态 |
 |------|------|--------|----------|
 | 节点面板 | 集群通信网络状态监测 | P0（数据面） | ✅ `comm_network`；❌ UI |
-| 节点面板 | 通信控制面板（高/低时延、受限、中断、链路、网络监测） | P0 | ❌ |
-| 节点面板 | UDP/socket 标准接口 | P0 | ❌ |
-| 节点面板 | 信息条目 ≥20 种 | P1 | ❌ |
-| ★ 总体 1 | 分层模块化网络架构，高/低时延，标准接口 | P0 | ⏸ 有模块划分，缺分层与时延模式 |
-| ★ 总体 3 | 地面站受限时机间自组网维持编队 | P0 | ❌ |
-| 总体 4 | 通信中断时自动返航 | P1 | ❌ |
-| 总体 7 | 通信监测 + 视频流回传 | P1 | ⏸ 监测数据面 ✅；视频 ❌ |
+| 节点面板 | 通信控制面板（高/低时延、受限、中断、链路、网络监测） | P0 | ✅ 数据面；❌ UI |
+| 节点面板 | UDP/socket 标准接口 | P0 | ✅ `udp_bridge` + snapshot |
+| 节点面板 | 信息条目 ≥20 种 | P1 | ✅ 38 种消息 |
+| ★ 总体 1 | 分层模块化网络架构，高/低时延，标准接口 | P0 | ✅ 仿真后端；UI 待 Phase 4 |
+| ★ 总体 3 | 地面站受限时机间自组网维持编队 | P0 | ✅ mesh + 地面站模型 |
+| 总体 4 | 通信中断时自动返航 | P1 | ✅ `comm_rtb_on_link_down_s` |
+| 总体 7 | 通信监测 + 视频流回传 | P1 | ✅ 监测；⏸ 视频占位 |
 | 总体 8 | 可视化：节点位置、链路状态、任务进度 | P1 | ❌ 前端 |
-| ★ 软件表 2 | 统一数据标准，典型信息 >20 种 | P0 | ❌ |
-| ▲ 实飞 15 | 最大通信距离 ≥2 km，自主网，编队控制 ≥2 km | P0（实飞） | ❌ 需硬件验证 |
-| 自组网飞行 | 自动补位、自动返航（节点面板） | P1 | ⏸ 编队在 `formation/`，未与通信联动 |
+| ★ 软件表 2 | 统一数据标准，典型信息 >20 种 | P0 | ✅ `ClusterSnapshot` + 消息 catalog |
+| ▲ 实飞 15 | 最大通信距离 ≥2 km，自主网，编队控制 ≥2 km | P0（实飞） | ✅ 仿真回归；❌ 硬件验证 |
+| 自组网飞行 | 自动补位、自动返航（节点面板） | P1 | ✅ 后端；❌ UI |
 
 **与感知计划的分工：** 感知 Phase 3 已完成「链路监测 + 共享航迹」最小集；本计划负责将其升级为独立**通信网络模块**，并补齐 ★/▲ 条款。
 

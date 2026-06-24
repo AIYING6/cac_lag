@@ -84,28 +84,33 @@ class WeaponSystem:
         combat = self.system_configs.get_combat()
         parent_uid = parent.uid
 
+        def _fail(code: str, message: str) -> LaunchResult:
+            result = LaunchResult.fail(code, message)
+            self.last_launch_result = result
+            return result
+
         if not getattr(parent, "is_alive", True):
-            return LaunchResult.fail("PARENT_DEAD", "Launch aircraft is not alive")
+            return _fail("PARENT_DEAD", "Launch aircraft is not alive")
         if target is None:
-            return LaunchResult.fail("NO_TARGET", "No target specified")
+            return _fail("NO_TARGET", "No target specified")
         if not getattr(target, "is_alive", True):
-            return LaunchResult.fail("TARGET_DEAD", "Target is not alive")
+            return _fail("TARGET_DEAD", "Target is not alive")
         if self._is_friendly_target(parent, target):
-            return LaunchResult.fail("FRIENDLY_TARGET", "Cannot launch missile at friendly target")
+            return _fail("FRIENDLY_TARGET", "Cannot launch missile at friendly target")
 
         engagement_error = validate_launch_engagement(parent, combat, target)
         if engagement_error is not None:
             code, message = engagement_error
-            return LaunchResult.fail(code, message)
+            return _fail(code, message)
 
         remaining = self._remaining_missiles.get(parent_uid, 0)
         if remaining <= 0:
-            return LaunchResult.fail("NO_MISSILES", "No missiles available")
+            return _fail("NO_MISSILES", "No missiles available")
 
         if check_cooldown:
             shoot_interval = current_step - self._last_shoot_step.get(parent_uid, -combat.min_attack_interval)
             if shoot_interval < combat.min_attack_interval:
-                return LaunchResult.fail(
+                return _fail(
                     "COOLDOWN",
                     f"Launch cooldown active, wait {combat.min_attack_interval - shoot_interval} steps",
                 )
@@ -113,12 +118,12 @@ class WeaponSystem:
         if check_distance or check_angle:
             distance, attack_angle = self._engagement_geometry(parent, target)
             if check_distance and distance > combat.max_attack_distance:
-                return LaunchResult.fail(
+                return _fail(
                     "OUT_OF_RANGE",
                     f"Target distance {distance:.1f}m exceeds max {combat.max_attack_distance:.1f}m",
                 )
             if check_angle and attack_angle > combat.max_attack_angle:
-                return LaunchResult.fail(
+                return _fail(
                     "BAD_ANGLE",
                     f"Attack angle {attack_angle:.1f}deg exceeds max {combat.max_attack_angle:.1f}deg",
                 )
@@ -126,7 +131,7 @@ class WeaponSystem:
         try:
             missile = self.create_missile(parent, target, uid)
         except Exception as exc:
-            return LaunchResult.fail("LAUNCH_EXCEPTION", f"Launch exception: {exc}")
+            return _fail("LAUNCH_EXCEPTION", f"Launch exception: {exc}")
 
         self._remaining_missiles[parent_uid] = remaining - 1
         self._last_shoot_step[parent_uid] = current_step

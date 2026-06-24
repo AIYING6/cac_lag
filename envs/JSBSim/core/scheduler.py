@@ -102,6 +102,8 @@ class SimulationScheduler:
             env._weapon_system.update(env, ctx, self.event_bus)
         if hasattr(env, "_perception_coordinator"):
             env._perception_coordinator.update(env, ctx, self.event_bus)
+        if hasattr(env, "_assessment_coordinator"):
+            env._assessment_coordinator.update(env, ctx, self.event_bus)
         if hasattr(env, "_formation_manager"):
             env._formation_manager.update(env, ctx, self.event_bus)
         if hasattr(env, "_command_coordinator"):

@@ -83,6 +83,9 @@ class DecisionContext:
     min_enemy_distance: Optional[float] = None
     has_missile_warning: bool = False
     attack_window_open: bool = False
+    overall_score: Optional[float] = None
+    recommended_phase: Optional[str] = None
+    battlefield_advantage: Optional[str] = None
 
 
 @dataclass
@@ -110,6 +113,9 @@ class DecisionResult:
                 "missiles_remaining": self.context.missiles_remaining,
                 "has_missile_warning": self.context.has_missile_warning,
                 "attack_window_open": self.context.attack_window_open,
+                "overall_score": self.context.overall_score,
+                "recommended_phase": self.context.recommended_phase,
+                "battlefield_advantage": self.context.battlefield_advantage,
             } if self.context is not None else {},
         }
         if self.task_plan is not None and hasattr(self.task_plan, "to_dict"):

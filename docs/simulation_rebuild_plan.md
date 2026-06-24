@@ -510,6 +510,8 @@ pytest tests/ -v
 | `test_ppo.py` | PPO/MAPPO 网络与 buffer（训练链路未改） |
 | `test_fuel_termination.py` 等 | 可选 yaml 开关（默认关，不影响基线） |
 
+**日常维护：** 见 [maintenance_runbook.md](maintenance_runbook.md)（三层回归 + demo + benchmark）。
+
 **结论：** 阶段 1–5 交付物稳定；`enable_*` 子系统关闭时与 LAG 基线行为一致；开启时各 Gate（G1–G5）用例均绿。阶段 6（训练增强 / Web）为可选后续，不阻塞当前仿真与 CLI 训练使用。
 
 ---
@@ -523,7 +525,8 @@ pytest tests/ -v
 | 3 武器导弹 | ✅ 已完成 | 2026-06-23 | try_launch 许可链 + 导弹重放可复现测试 |
 | 4 传感器感知 | ✅ 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
 | 5 Task 扩展 | ✅ 已收口 | 2026-06-24 | 3v3/4v4 + 编队 + 指挥 + 协同；全量 214 passed |
-| 5e 指标验收 | ⏸ 规划完成 | 2026-06-24 | 见 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md) |
+| 5f 评估补齐 | ✅ 已完成 | 2026-06-24 | E1–E3 + NoWeapon/ShootMissile 验收 + benchmark + [assessment_acceptance_report.md](assessment_acceptance_report.md) |
+| 5e 指标验收 | ⏸ Phase 1 完成 | 2026-06-24 | ClusterSnapshot + UDP；P2 集群编排待开工 |
 | 6 训练与 Web | ⏸ 未开始（可选） | — | 非必须；CLI 训练已可用 |
 
 ---
@@ -532,4 +535,4 @@ pytest tests/ -v
 
 **方案 = LAG 当地基 + CAC 文档当蓝图 + 六阶段增量重建 + 每阶段测试门禁。**
 
-**阶段 1–5 已画句号**（2026-06-24，`pytest tests/` 214 passed）。仿真子系统重建主线交付完成；**指标验收（阶段 5e）** 见 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md)，基本功能稳定后再实施。后续按需进入阶段 6，或对 `3v3/ShootMissile/CommandSelfplay` 等场景做长训与策略评估。
+**阶段 1–5 已画句号**（2026-06-24，`pytest tests/` 214 passed）。**阶段 5f 评估层**（威胁/战场/效能）已补齐，验收场景 `3v3/NoWeapon/AssessmentAcceptance` 与 `3v3/ShootMissile/AssessmentAcceptance`，报告见 [assessment_acceptance_report.md](assessment_acceptance_report.md)，benchmark 见 `scripts/benchmark/run_episodes.py`。**指标验收 Phase 1**（ClusterSnapshot + UDP）已完成；**Phase 2 集群编排及以后已冻结**，见 [delivery_closure.md](delivery_closure.md)。后续如需恢复开发，可从 Phase 2 或阶段 6 择一开工。

@@ -99,4 +99,33 @@ class CombatConfig(BaseConfig):
         "path_waypoint_radius": ConfigField("path_waypoint_radius", float, 500.0, min_value=50.0),
         "path_replan_interval": ConfigField("path_replan_interval", float, 1.0, min_value=0.0),
         "path_use_situation_threats": ConfigField("path_use_situation_threats", bool, True),
+        "enable_threat_assessment": ConfigField("enable_threat_assessment", bool, False),
+        "threat_critical_distance_m": ConfigField("threat_critical_distance_m", float, 5000.0, min_value=0.0),
+        "threat_high_distance_m": ConfigField("threat_high_distance_m", float, 15000.0, min_value=0.0),
+        "threat_medium_distance_m": ConfigField("threat_medium_distance_m", float, 30000.0, min_value=0.0),
+        "threat_max_distance_m": ConfigField("threat_max_distance_m", float, 50000.0, min_value=0.0),
+        "threat_min_target_speed_mps": ConfigField("threat_min_target_speed_mps", float, 10.0, min_value=0.0),
+        "threat_max_closing_speed_mps": ConfigField("threat_max_closing_speed_mps", float, 500.0, min_value=0.0),
+        "threat_w_distance": ConfigField("threat_w_distance", float, 0.25, min_value=0.0, max_value=1.0),
+        "threat_w_angle": ConfigField("threat_w_angle", float, 0.20, min_value=0.0, max_value=1.0),
+        "threat_w_velocity": ConfigField("threat_w_velocity", float, 0.15, min_value=0.0, max_value=1.0),
+        "threat_w_weapon": ConfigField("threat_w_weapon", float, 0.20, min_value=0.0, max_value=1.0),
+        "threat_w_situation": ConfigField("threat_w_situation", float, 0.20, min_value=0.0, max_value=1.0),
+        "enable_battlefield_assessment": ConfigField("enable_battlefield_assessment", bool, False),
+        "battlefield_history": ConfigField("battlefield_history", int, 20, min_value=1, max_value=200),
+        "battlefield_update_interval_s": ConfigField("battlefield_update_interval_s", float, 1.0, min_value=0.0),
+        "bf_force_weight": ConfigField("bf_force_weight", float, 0.35, min_value=0.0, max_value=1.0),
+        "bf_position_weight": ConfigField("bf_position_weight", float, 0.30, min_value=0.0, max_value=1.0),
+        "bf_threat_weight": ConfigField("bf_threat_weight", float, 0.25, min_value=0.0, max_value=1.0),
+        "bf_resource_weight": ConfigField("bf_resource_weight", float, 0.10, min_value=0.0, max_value=1.0),
+        "command_use_battlefield_assessment": ConfigField("command_use_battlefield_assessment", bool, False),
+        "command_battlefield_withdraw_score": ConfigField(
+            "command_battlefield_withdraw_score", float, -0.3, min_value=-1.0, max_value=1.0
+        ),
+        "enable_effectiveness_eval": ConfigField("enable_effectiveness_eval", bool, False),
+        "effectiveness_report_interval": ConfigField(
+            "effectiveness_report_interval", int, 0, min_value=0, max_value=100000
+        ),
+        "effectiveness_track_sa": ConfigField("effectiveness_track_sa", bool, True),
+        "enable_cluster_snapshot": ConfigField("enable_cluster_snapshot", bool, False),
     }
