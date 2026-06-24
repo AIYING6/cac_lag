@@ -508,7 +508,6 @@ pytest tests/ -v
 | `test_sensor_system.py` / `test_obs_extensions.py` | 雷达/通信/态势、obs 扩展 |
 | `test_formation_system.py` / `test_command_decision.py` | 编队、指挥决策 |
 | `test_ppo.py` | PPO/MAPPO 网络与 buffer（训练链路未改） |
-| `test_fuel_termination.py` 等 | 可选 yaml 开关（默认关，不影响基线） |
 
 **日常维护：** 见 [maintenance_runbook.md](maintenance_runbook.md)（三层回归 + demo + benchmark）。
 

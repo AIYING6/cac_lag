@@ -29,10 +29,13 @@
 |------|------|
 | 三层回归 | `scripts/smoke_regression.ps1` |
 | venv / CUDA torch | `scripts/setup_venv.ps1`、`scripts/run_torch.ps1` |
-| 批量 benchmark | `scripts/benchmark/run_episodes.py` |
+| 批量 benchmark | `scripts/benchmark/run_episodes.py`、`summarize_experiment.py`、`merge_experiments.py` |
+| CLI 训练 | `scripts/train/train_jsbsim.py` |
 | 依赖清单 | `requirements.txt`、`requirements-train.txt` |
 | 配置速查 | [subsystem_config_cheatsheet.md](./subsystem_config_cheatsheet.md) |
 | 实验 CSV 契约 | [experiment_data_schema.md](./experiment_data_schema.md) |
+
+**验收收口已移除：** 分层训练导出脚本（`train_heading_export*`、`export_baseline_model.py`）、评估长训脚本（`train_assessment_hierarchy.sh`、`eval_hierarchy_training.py`）、可选特性单测（`test_fuel_termination.py`、`test_formation_reward.py`）、训练曲线绘图（`plot_training_metrics.py`）。
 
 ### 1.3 关键验收场景
 

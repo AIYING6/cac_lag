@@ -22,9 +22,8 @@ def load_baseline_state_dict(model_path: Optional[os.PathLike] = None):
     if not path.is_file():
         raise FileNotFoundError(
             f"Missing baseline low-level model: {path}\n"
-            "Train heading first, then export:\n"
-            "  cd scripts && bash train_heading_export.sh\n"
-            "Or set LAG_BASELINE_MODEL_PATH to an actor checkpoint."
+            "Set LAG_BASELINE_MODEL_PATH to a compatible BaselineActor checkpoint, "
+            "or place baseline_model.pt under envs/JSBSim/model/."
         )
     try:
         import torch
