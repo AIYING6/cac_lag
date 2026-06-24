@@ -11,8 +11,8 @@ from envs.JSBSim.envs.singlecombat_env import SingleCombatEnv
 from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
 from envs.JSBSim.system_configs import RadarConfig
 from envs.JSBSim.systems.communication import TeamDatalink
-from envs.JSBSim.systems.sensors import Radar, RadarMode, SensorSystem
-from envs.JSBSim.systems.situation_awareness import SituationAssessment
+from envs.JSBSim.systems.perception import SituationAssessment
+from envs.JSBSim.systems.perception.sensors import Radar, RadarMode, SensorSystem
 from envs.JSBSim.system_configs import CombatConfig
 from envs.JSBSim.utils.spatial_index import SpatialIndex
 
@@ -191,14 +191,14 @@ class TestSensorCoordinator:
 
     def test_disabled_by_default(self):
         env = SingleCombatEnv("1v1/NoWeapon/Selfplay")
-        assert not env._sensor_coordinator.enabled
-        assert env._sensor_coordinator._sensor_systems == {}
+        assert not env._perception_coordinator.enabled
+        assert env._perception_coordinator._sensor_systems == {}
 
     def test_sensor_enabled_scenario_attaches_systems(self):
         env = SingleCombatEnv("1v1/NoWeapon/SensorSelfplay")
-        assert env._sensor_coordinator.enabled
-        assert env._sensor_coordinator.communication_enabled
-        assert env._sensor_coordinator.situation_enabled
+        assert env._perception_coordinator.enabled
+        assert env._perception_coordinator.communication_enabled
+        assert env._perception_coordinator.situation_enabled
         env.seed(0)
         env.reset()
         assert hasattr(env.agents["A0100"], "sensor_system")
@@ -257,8 +257,8 @@ class TestMultipleCombatSensor:
 
     def test_2v2_sensor_scenario_attaches_systems(self):
         env = MultipleCombatEnv("2v2/NoWeapon/SensorSelfplay")
-        assert env._sensor_coordinator.enabled
-        assert env._sensor_coordinator.communication_enabled
+        assert env._perception_coordinator.enabled
+        assert env._perception_coordinator.communication_enabled
         env.seed(0)
         env.reset()
         assert env.num_agents == 4

@@ -1,4 +1,10 @@
-from .aircraft_config import AircraftConfig
+from .aircraft_config import (
+    AIRCRAFT_PRESETS,
+    AircraftConfig,
+    list_aircraft_presets,
+    normalize_aircraft_type,
+    resolve_aircraft_config,
+)
 from .base_config import BaseConfig, ConfigField
 from .combat_config import CombatConfig
 from .config_manager import ConfigManager
@@ -14,6 +20,10 @@ __all__ = [
     "MissileConfig",
     "RadarConfig",
     "AircraftConfig",
+    "AIRCRAFT_PRESETS",
+    "list_aircraft_presets",
+    "normalize_aircraft_type",
+    "resolve_aircraft_config",
     "MISSILE_PRESETS",
     "RADAR_PRESETS",
     "SystemConfigBundle",

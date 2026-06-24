@@ -1,14 +1,12 @@
 import numpy as np
 from gymnasium import spaces
 from typing import Tuple
-import torch
 
 from ..tasks import SingleCombatTask
 from ..core.catalog import Catalog as c
 from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward, MissilePostureReward, FormationKeepingReward
 from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn
 from ..utils.utils import get_AO_TA_R, LLA2NEU, get_root_dir
-from ..model.baseline_actor import BaselineActor
 
 
 class MultipleCombatTask(SingleCombatTask):
@@ -164,6 +162,10 @@ class MultipleCombatTask(SingleCombatTask):
 class HierarchicalMultipleCombatTask(MultipleCombatTask):
     
     def __init__(self, config: str):
+        import torch
+
+        from ..model.baseline_actor import BaselineActor
+
         super().__init__(config)
         self.lowlevel_policy = BaselineActor()
         self.lowlevel_policy.load_state_dict(torch.load(get_root_dir() + '/model/baseline_model.pt', map_location=torch.device('cpu'), weights_only=True))
@@ -290,11 +292,14 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
         return super().normalize_action(env, agent_id, action[:3])
 
     def step(self, env):
+        from ..systems.command import should_allow_rl_shoot
+
         self._env_weapon_remaining = env._weapon_system.get_remaining_missiles()
         SingleCombatTask.step(self, env)
         for agent_id, agent in env.agents.items():
-            # [RL-based missile launch with limited condition]
             if not (agent.is_alive and self._shoot_action[agent_id]):
+                continue
+            if not should_allow_rl_shoot(env, agent):
                 continue
             target_list = list(map(lambda x: x.get_position() - agent.get_position(), agent.enemies))
             target_distance = list(map(np.linalg.norm, target_list))

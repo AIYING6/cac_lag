@@ -7,6 +7,8 @@
 相关文档：
 
 - [新功能开发指南](feature_development_guide.md) — Task / Runner / 训练接线
+- [**《技术指标要求》实施计划**](technical_requirements_implementation_plan.md) — 三种预设任务 × 三种决策模式、双轨 RL、分阶段验收（基本功能稳定后实施）
+- [指挥决策迁移计划](command_cac_migration_plan.md) — command Phase 0–3 细则与验收报告索引
 - [导弹动力学](missile_engine.md)
 - [发射先验策略](parameterized_shooting.md)
 - CAC 规格参考：`D:\CAC\docs\jsbsim_subsystems\`（子系统蓝图，非实现源码）
@@ -144,7 +146,7 @@ apply_action → physics_tick → systems_update → task.step → obs / reward 
 
 ---
 
-### 阶段 2：统一配置（**当前入口**）
+### 阶段 2：统一配置（**已完成**）
 
 **目标：** 建立唯一配置源，消除 CAC 双轨配置问题。
 
@@ -298,7 +300,8 @@ aircraft_configs:
 |--------|------|------|
 | **5a** | 3v3 / 4v4 场景（`num_agents` 随 yaml 飞机数） | ✅ 含 Hierarchy / ShootMissile / Sensor 全系列 |
 | **5b** | 编队（formation，最简） | ✅ 参照 CAC `formation*` 模块；`formations` yaml + `info["formation"]` |
-| **5c** | 指挥决策（规则级，非 CAC 全量） | ✅ 参照 CAC `CommandDecisionSystem`；`info["command_decision"]` |
+| **5c** | 指挥决策（规则级，非 CAC 全量） | ✅ 参照 CAC `CommandDecisionSystem`；`info["command_decision"]`；指标补齐见 [command_cac_migration_plan.md](command_cac_migration_plan.md) |
+| **5e** | 集群指标验收（3 任务 × 3 决策 + 平台数据面） | ⏸ 规划见 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md)；待基本功能收口后 Phase 1 开工 |
 | **5c+** | 协同执行层（决策 → 动作） | ✅ `CommandExecutor` / `ActionBlender` / `MissionGuidance`；`info["task_assignment"]` |
 | **5d** | 燃料、人机、新 Reward、反制 | ⏭ **范围外**；可选：`enable_fuel_termination`、`FormationKeepingReward` |
 
@@ -390,7 +393,7 @@ tests/test_coordination.py
 |------|------|------|
 | 整份 CAC env_base | `D:\CAC\envs\JSBSim\envs\env_base.py` | 单体过大，缺陷会一并引入 |
 | 战术系统（先期） | `D:\CAC\envs\JSBSim\systems\tactics\` | 复杂、依赖 Web DB，集成不完整 |
-| 集群控制 | `D:\CAC\envs\JSBSim\systems\cluster_control\` | CAC 标注为骨架实现 |
+| 集群控制（CAC 实现） | `D:\CAC\envs\JSBSim\systems\cluster_control\` | 不迁移；LAG 按 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md) 在 `systems/cluster/` 重建 |
 | Selfplay mixin | `D:\CAC\runner\selfplay_mixin.py` | 源码质量风险；LAG Runner 更清晰 |
 | Web 平台（先期） | `D:\CAC\web\` | 依赖全链路，应最后接入 |
 | 发现报告产物 | `D:\CAC\discovery_output\` | 生成物，非源码 |
@@ -485,16 +488,43 @@ pytest tests/test_jsbsim.py -v
 
 ---
 
+## 阶段 1–5 收口验收（Gate G5+）
+
+**2026-06-24** 全量回归通过，仿真重建主线（阶段 1–5）正式收口。
+
+**验收文档：** [simulation_acceptance_report.md](simulation_acceptance_report.md)（总册）；分册见感知/通信/指挥 `*_acceptance_report.md`。
+
+```bash
+pytest tests/ -v
+# 214 passed in ~4695 s (~1 h 18 min)，Python 3.8.20 / Windows
+```
+
+| 测试模块 | 覆盖范围 |
+|----------|----------|
+| `test_jsbsim.py` | 环境步进、vec env、短训练冒烟（含 3v3/4v4、CommandSelfplay、self-play、vsBaseline、`--use-prior`） |
+| `test_scheduler.py` / `test_coordination.py` | 调度流水线、协同执行阶段顺序 |
+| `test_system_configs.py` | 统一配置加载与隔离 |
+| `test_weapon_system.py` / `test_subsystems_integration.py` | 武器许可链、导弹生命周期、子系统管线 |
+| `test_sensor_system.py` / `test_obs_extensions.py` | 雷达/通信/态势、obs 扩展 |
+| `test_formation_system.py` / `test_command_decision.py` | 编队、指挥决策 |
+| `test_ppo.py` | PPO/MAPPO 网络与 buffer（训练链路未改） |
+| `test_fuel_termination.py` 等 | 可选 yaml 开关（默认关，不影响基线） |
+
+**结论：** 阶段 1–5 交付物稳定；`enable_*` 子系统关闭时与 LAG 基线行为一致；开启时各 Gate（G1–G5）用例均绿。阶段 6（训练增强 / Web）为可选后续，不阻塞当前仿真与 CLI 训练使用。
+
+---
+
 ## 进度追踪
 
 | 阶段 | 状态 | 完成日期 | 备注 |
 |------|------|----------|------|
-| 1 仿真骨架 | 已完成 | 2026-06-09 | test_jsbsim 32 passed + test_scheduler 3 passed |
-| 2 统一配置 | 已完成 | | system_configs/ 已接入 env_base |
-| 3 武器导弹 | 已完成 | 2026-06-23 | try_launch 许可链 + 导弹重放可复现测试 |
-| 4 传感器感知 | 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
-| 5 Task 扩展 | 5a–5c+ 已完成（Gate G5 ✅，含 CommandSelfplay 冒烟） | 2026-06-23 | 3v3/4v4 + 编队 + 指挥 + 协同执行 |
-| 6 训练与 Web | 未开始（可选） | | 非必须；CLI 训练已可用 |
+| 1 仿真骨架 | ✅ 已完成 | 2026-06-09 | test_jsbsim 32 passed + test_scheduler 3 passed |
+| 2 统一配置 | ✅ 已完成 | 2026-06-09 | system_configs/ 已接入 env_base |
+| 3 武器导弹 | ✅ 已完成 | 2026-06-23 | try_launch 许可链 + 导弹重放可复现测试 |
+| 4 传感器感知 | ✅ 简化版已完成 | 2026-06-16 | 雷达 ON/OFF 扫描+通信+态势；导弹沿用 LAG |
+| 5 Task 扩展 | ✅ 已收口 | 2026-06-24 | 3v3/4v4 + 编队 + 指挥 + 协同；全量 214 passed |
+| 5e 指标验收 | ⏸ 规划完成 | 2026-06-24 | 见 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md) |
+| 6 训练与 Web | ⏸ 未开始（可选） | — | 非必须；CLI 训练已可用 |
 
 ---
 
@@ -502,4 +532,4 @@ pytest tests/test_jsbsim.py -v
 
 **方案 = LAG 当地基 + CAC 文档当蓝图 + 六阶段增量重建 + 每阶段测试门禁。**
 
-当前入口：**阶段 5 已完全收口（含 `3v3/ShootMissile/CommandSelfplay` Gate G5 冒烟）。后续可选阶段 6（训练增强 / Web），或对该场景做长训验证。**
+**阶段 1–5 已画句号**（2026-06-24，`pytest tests/` 214 passed）。仿真子系统重建主线交付完成；**指标验收（阶段 5e）** 见 [technical_requirements_implementation_plan.md](technical_requirements_implementation_plan.md)，基本功能稳定后再实施。后续按需进入阶段 6，或对 `3v3/ShootMissile/CommandSelfplay` 等场景做长训与策略评估。

@@ -83,3 +83,44 @@ class TestSystemConfigBundle:
 
         bundle = SystemConfigBundle.from_scenario(scenario, overrides_file=str(override_path))
         assert bundle.get_combat().max_attack_distance == 16000
+
+    def test_aircraft_presets_registered(self):
+        scenario = parse_config("1v1/DodgeMissile/HierarchySelfplay")
+        bundle = load_system_configs(scenario)
+        fixed = bundle.get_aircraft_preset("fixed_wing")
+        rotary = bundle.get_aircraft_preset("rotary_wing")
+        assert fixed.jsbsim_model == "f16"
+        assert fixed.aircraft_type == "fixed_wing"
+        assert rotary.jsbsim_model == "ah1s"
+        assert rotary.aircraft_type == "rotary_wing"
+        assert set(bundle.list_aircraft_presets()) == {"fixed_wing", "rotary_wing"}
+
+    def test_resolve_rotary_wing_from_aircraft_type(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        cfg = resolve_aircraft_config(
+            "B0100",
+            {
+                "color": "Blue",
+                "aircraft_type": "rotary_wing",
+                "missile": 0,
+            },
+        )
+        assert cfg.aircraft_type == "rotary_wing"
+        assert cfg.jsbsim_model == "ah1s"
+        assert cfg.hover_capable is True
+
+    def test_resolve_jsbsim_model_override(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        cfg = resolve_aircraft_config(
+            "A0100",
+            {
+                "color": "Red",
+                "aircraft_type": "fixed_wing",
+                "model": "ah1s",
+                "missile": 1,
+            },
+        )
+        assert cfg.aircraft_type == "fixed_wing"
+        assert cfg.jsbsim_model == "ah1s"

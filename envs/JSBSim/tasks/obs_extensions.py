@@ -4,8 +4,8 @@ from typing import Dict, Optional
 
 import numpy as np
 
-from ..systems.formation.formation_role import FormationRole
-from ..systems.situation_awareness.assessment import SituationAssessment
+from ..systems.formation import FormationRole
+from ..systems.perception.assessment import SituationAssessment
 
 SITUATION_OBS_DIM = 4
 FORMATION_OBS_DIM = 5
@@ -46,6 +46,9 @@ def extra_obs_dims(
 
 def _get_situation(env, agent_id: str) -> Dict:
     step_info = getattr(env, "_step_info", None) or {}
+    unified = step_info.get("unified_picture", {}).get(agent_id)
+    if isinstance(unified, dict) and unified.get("situation") is not None:
+        return unified["situation"]
     situation = step_info.get("situation", {}).get(agent_id)
     if situation is not None:
         return situation

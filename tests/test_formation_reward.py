@@ -7,7 +7,7 @@ import pytest
 sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from envs.JSBSim.reward_functions.formation_reward import FormationKeepingReward
-from envs.JSBSim.systems.formation.formation_role import FormationRole
+from envs.JSBSim.systems.formation import FormationRole
 from envs.JSBSim.systems.formation import FormationManager
 from envs.JSBSim.system_configs import CombatConfig, load_system_configs
 
@@ -63,6 +63,28 @@ class TestFormationKeepingReward:
         reward_fn = FormationKeepingReward(cfg)
         reward = reward_fn.get_reward(None, env, "A0200")
         assert reward > 0.0
+
+    def test_aligned_heading_adds_reward(self):
+        leader = _MockAircraft("A0100", position=[0, 0, 0], formation_role=FormationRole.LEADER)
+        wingman = _MockAircraft("A0200", position=[-900, 0, 0], formation_role=FormationRole.WINGMAN)
+        env = _MockEnv({"A0100": leader, "A0200": wingman})
+        combat = CombatConfig(enable_formation_system=True, formation_spacing_tolerance_m=400.0)
+        bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
+        FormationManager(bundle).reset(env)
+
+        cfg = type("Cfg", (), {
+            "FormationKeepingReward_scale": 1.0,
+            "formation_max_deviation_m": 2000.0,
+            "formation_keeping_bonus": 0.05,
+            "formation_deviation_penalty": -0.001,
+        })()
+        env.system_configs = bundle
+        reward_fn = FormationKeepingReward(cfg)
+        aligned = reward_fn.get_reward(None, env, "A0200")
+
+        wingman.get_velocity = lambda: np.array([-200.0, 0.0, 0.0])
+        misaligned = reward_fn.get_reward(None, env, "A0200")
+        assert aligned > misaligned
 
     def test_leader_gets_zero(self):
         leader = _MockAircraft("A0100", position=[0, 0, 0], formation_role=FormationRole.LEADER)

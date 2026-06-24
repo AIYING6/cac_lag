@@ -9,8 +9,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from envs.JSBSim.core.step_context import StepContext
 from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
 from envs.JSBSim.system_configs import CombatConfig, load_system_configs
-from envs.JSBSim.systems.command_decision import CommandDecisionSystem, CommandType, EngagementRule
-from envs.JSBSim.systems.formation.formation_role import FormationRole
+from envs.JSBSim.systems.command import CommandDecisionSystem, CommandType, DecisionCoordinator, EngagementRule
+from envs.JSBSim.systems.formation import FormationRole
 
 
 class _MockLeader:
@@ -94,7 +94,7 @@ class TestCommandDecisionUnit:
         assert not any(command.cmd_type == CommandType.ATTACK for command in result.commands)
 
     def test_sync_leader_systems_rebinds_after_promotion(self):
-        from envs.JSBSim.systems.command_decision import CommandCoordinator
+        from envs.JSBSim.systems.command import DecisionCoordinator
 
         leader = _MockLeader(uid="A0100")
         wingman = type("W", (), {"uid": "A0200", "is_alive": True})()
@@ -114,7 +114,7 @@ class TestCommandDecisionUnit:
         env = type("Env", (), {"agents": agents, "time_interval": 0.2})()
         combat = CombatConfig(enable_command_decision=True)
         bundle = load_system_configs(type("Cfg", (), {"aircraft_configs": {}})(), overrides={"combat": combat.to_dict()})
-        coordinator = CommandCoordinator(bundle)
+        coordinator = DecisionCoordinator(bundle)
         coordinator._systems["A0100"] = CommandDecisionSystem(bundle)
         coordinator._sync_leader_systems(env)
 

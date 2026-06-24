@@ -1,7 +1,7 @@
 import os
 from typing import Any, Dict, Iterable, Optional
 
-from .aircraft_config import AircraftConfig
+from .aircraft_config import AIRCRAFT_PRESETS, AircraftConfig, list_aircraft_presets, resolve_aircraft_config
 from .combat_config import CombatConfig
 from .config_manager import ConfigManager
 from .missile_config import MISSILE_PRESETS, MissileConfig
@@ -22,19 +22,58 @@ COMBAT_SCENARIO_KEYS = (
     "enable_sensor_system",
     "enable_communication",
     "enable_situation_awareness",
+    "enable_sensor_fusion",
+    "recognition_enabled",
+    "eo_identification_range_m",
+    "comm_packet_loss",
+    "comm_latency_ms",
+    "comm_shared_track_ttl_s",
+    "comm_jamming",
+    "comm_latency_mode",
+    "comm_high_latency_ms",
+    "comm_low_latency_ms",
+    "comm_datalink_type",
+    "comm_udp_enabled",
+    "comm_udp_host",
+    "comm_udp_port",
+    "enable_comm_mesh",
+    "enable_ground_station_link",
+    "ground_station_link_down",
+    "comm_rtb_on_link_down_s",
     "radar_on_at_start",
+    "enable_measurement_noise",
+    "max_air_tracks",
+    "detection_min_range_m",
+    "position_error_horizontal_m",
+    "position_error_vertical_m",
+    "velocity_error_mps",
+    "measurement_noise_seed",
     "enable_formation_system",
     "formation_target_spacing_m",
     "formation_spacing_tolerance_m",
     "formation_heading_tolerance_deg",
+    "formation_auto_adjust",
+    "enable_dynamic_formation",
+    "formation_switch_cooldown_s",
+    "enable_formation_split_merge",
+    "enable_formation_auto_merge",
+    "enable_formation_datalink",
+    "formation_return_evade_min_s",
     "enable_command_decision",
     "command_decision_interval",
+    "enable_task_plan_output",
+    "command_plan_default_phase_duration_s",
+    "auto_reposition_enabled",
+    "command_tracking_mode",
+    "command_path_planning_linkage",
+    "command_ack_timeout_sec",
     "command_min_threat_engage",
     "command_critical_threat",
     "command_low_health_threshold",
     "engagement_rule",
     "comm_max_range_m",
     "enable_auto_command_execution",
+    "enable_rl_shoot_with_auto_command",
     "enable_action_blender",
     "command_execution_interval",
     "command_execute_for_leader",
@@ -47,6 +86,21 @@ COMBAT_SCENARIO_KEYS = (
     "fuel_threshold",
     "max_fuel_lbs",
     "fuel_burn_lbs_per_sec",
+    "enable_path_planning",
+    "path_planning_mode",
+    "path_grid_resolution",
+    "path_max_iterations",
+    "path_threat_margin",
+    "path_distance_weight",
+    "path_threat_weight",
+    "path_altitude_weight",
+    "path_heading_weight",
+    "path_smooth_iterations",
+    "path_smooth_factor",
+    "path_replan_threat_threshold",
+    "path_waypoint_radius",
+    "path_replan_interval",
+    "path_use_situation_threats",
 )
 
 
@@ -99,19 +153,7 @@ class SystemConfigBundle:
         aircraft_configs = getattr(scenario_config, "aircraft_configs", {}) or {}
         for uid, aircraft_cfg in aircraft_configs.items():
             aircraft_dict = _object_to_dict(aircraft_cfg)
-            manager.register(
-                "aircraft",
-                uid,
-                AircraftConfig(
-                    uid=uid,
-                    color=aircraft_dict.get("color", "Red"),
-                    jsbsim_model=aircraft_dict.get("model", "f16"),
-                    missile_count=int(aircraft_dict.get("missile", 0)),
-                    missile_model=aircraft_dict.get("missile_model", "PN"),
-                    radar_enabled=bool(aircraft_dict.get("radar_enabled", False)),
-                    radar_model=aircraft_dict.get("radar_model", "GENERIC"),
-                ),
-            )
+            manager.register("aircraft", uid, resolve_aircraft_config(uid, aircraft_dict))
 
         bundle = cls(manager)
         if overrides_file:
@@ -149,6 +191,15 @@ class SystemConfigBundle:
         if config is None:
             raise KeyError(f"Aircraft config missing: {uid}")
         return config
+
+    def get_aircraft_preset(self, preset_key: str) -> AircraftConfig:
+        preset = AIRCRAFT_PRESETS.get(preset_key)
+        if preset is None:
+            raise KeyError(f"Aircraft preset missing: {preset_key}")
+        return AircraftConfig(uid=preset_key, **preset)
+
+    def list_aircraft_presets(self) -> Dict[str, Dict[str, Any]]:
+        return list_aircraft_presets()
 
     def export_json(self) -> Dict[str, Any]:
         return self.manager.export_all()

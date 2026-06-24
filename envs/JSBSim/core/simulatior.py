@@ -513,17 +513,20 @@ class MissileSimulator(BaseSimulator):
         x_m, y_m, z_m = self.get_position()
         dx_m, dy_m, dz_m = self.get_velocity()
         v_m = np.linalg.norm([dx_m, dy_m, dz_m])
-        theta_m = np.arcsin(dz_m / v_m)
+        theta_m = np.arcsin(np.clip(dz_m / v_m, -1.0, 1.0)) if v_m > 1e-6 else 0.0
         x_t, y_t, z_t = self.target_aircraft.get_position()
         dx_t, dy_t, dz_t = self.target_aircraft.get_velocity()
         Rxy = np.linalg.norm([x_m - x_t, y_m - y_t])  # distance from missile to target project to X-Y plane
         Rxyz = np.linalg.norm([x_m - x_t, y_m - y_t, z_t - z_m])  # distance from missile to target
-        # calculate beta & eps, but no need actually...
-        # beta = np.arctan2(y_m - y_t, x_m - x_t)  # relative yaw
-        # eps = np.arctan2(z_m - z_t, np.linalg.norm([x_m - x_t, y_m - y_t]))  # relative pitch
-        dbeta = ((dy_t - dy_m) * (x_t - x_m) - (dx_t - dx_m) * (y_t - y_m)) / Rxy**2
-        deps = ((dz_t - dz_m) * Rxy**2 - (z_t - z_m) * (
-            (x_t - x_m) * (dx_t - dx_m) + (y_t - y_m) * (dy_t - dy_m))) / (Rxyz**2 * Rxy)
+        # PN line-of-sight rates diverge at zero range; terminal hit is decided by _Rc in run().
+        _range_eps = 1.0
+        if Rxy < _range_eps or Rxyz < _range_eps:
+            dbeta = 0.0
+            deps = 0.0
+        else:
+            dbeta = ((dy_t - dy_m) * (x_t - x_m) - (dx_t - dx_m) * (y_t - y_m)) / Rxy**2
+            deps = ((dz_t - dz_m) * Rxy**2 - (z_t - z_m) * (
+                (x_t - x_m) * (dx_t - dx_m) + (y_t - y_m) * (dy_t - dy_m))) / (Rxyz**2 * Rxy)
         ny = self.K * v_m / self._g * np.cos(theta_m) * dbeta
         nz = self.K * v_m / self._g * deps + np.cos(theta_m)
         return np.clip([ny, nz], -self._nyz_max, self._nyz_max), Rxyz

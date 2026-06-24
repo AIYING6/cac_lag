@@ -70,10 +70,14 @@ class MultipleCombatEnv(BaseEnv):
         """
         self.current_step += 1
         info = {"current_step": self.current_step}
+        if hasattr(self, "_aircraft_catalog"):
+            info["aircraft_catalog"] = self._aircraft_catalog
         unpacked_action = self._unpack(action)
         ctx = StepContext.from_env(self, unpacked_action, info)
         self._scheduler.run_physics_pipeline(self, ctx)
         info = ctx.info
+        if hasattr(self, "_aircraft_catalog"):
+            info["aircraft_catalog"] = self._aircraft_catalog
         self._step_info = info
 
         obs = self.get_obs()

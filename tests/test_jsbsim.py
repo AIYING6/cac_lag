@@ -297,6 +297,7 @@ class TestMultipleCombatEnv:
         ("3v3/ShootMissile/HierarchySelfplay", 6, 2, 3),
         ("3v3/ShootMissile/CommandSelfplay", 6, 2, 3),
         ("4v4/NoWeapon/Selfplay", 8, 3, 4),
+        ("5v5/NoWeapon/CommandSelfplay", 10, 4, 5),
         ("4v4/NoWeapon/HierarchySelfplay", 8, 3, 4),
         ("4v4/NoWeapon/SensorSelfplay", 8, 3, 4),
         ("4v4/ShootMissile/HierarchySelfplay", 8, 3, 4),

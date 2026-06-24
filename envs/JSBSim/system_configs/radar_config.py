@@ -13,6 +13,7 @@ class RadarConfig(BaseConfig):
         "scan_rate": ConfigField("scan_rate", float, 60.0, min_value=1.0),
         "beam_width": ConfigField("beam_width", float, 10.0, min_value=1.0, max_value=90.0),
         "track_timeout_steps": ConfigField("track_timeout_steps", int, 15, min_value=1),
+        "max_tracks": ConfigField("max_tracks", int, 10, min_value=1, max_value=100),
     }
 
 
@@ -26,5 +27,6 @@ RADAR_PRESETS = {
         "scan_rate": 60.0,
         "beam_width": 10.0,
         "track_timeout_steps": 15,
+        "max_tracks": 10,
     },
 }

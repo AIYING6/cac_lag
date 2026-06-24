@@ -1,4 +1,3 @@
-import torch
 import numpy as np
 from gymnasium import spaces
 from typing import Literal
@@ -8,7 +7,6 @@ from ..core.catalog import Catalog as c
 from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn, FuelExhausted
 from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward
 from ..utils.utils import get_AO_TA_R, get2d_AO_TA_R, in_range_rad, LLA2NEU, get_root_dir
-from ..model.baseline_actor import BaselineActor
 
 
 class SingleCombatTask(BaseTask):
@@ -248,6 +246,10 @@ class SingleCombatTask(BaseTask):
 class HierarchicalSingleCombatTask(SingleCombatTask):
 
     def __init__(self, config: str):
+        import torch
+
+        from ..model.baseline_actor import BaselineActor
+
         super().__init__(config)
         self.lowlevel_policy = BaselineActor()
         self.lowlevel_policy.load_state_dict(torch.load(get_root_dir() + '/model/baseline_model.pt', map_location=torch.device('cpu'), weights_only=True))
@@ -315,6 +317,10 @@ class StraightFlyAgent:
 
 class BaselineAgent:
     def __init__(self) -> None:
+        import torch
+
+        from ..model.baseline_actor import BaselineActor
+
         self.model_path = get_root_dir() + '/model/baseline_model.pt'
         self.actor = BaselineActor()
         self.actor.load_state_dict(torch.load(self.model_path, map_location=torch.device('cpu'), weights_only=True))
@@ -442,6 +448,10 @@ class ManeuverAgent(BaselineAgent):
 
 class DodgeMissileAgent:
     def __init__(self) -> None:
+        import torch
+
+        from ..model.baseline_actor import BaselineActor
+
         self.model_path = get_root_dir() + '/model/dodge_missile_model.pt'
         self.actor = BaselineActor(input_dim=21, use_mlp_actlayer=True)
         self.actor.load_state_dict(torch.load(self.model_path, map_location=torch.device('cpu'), weights_only=True))

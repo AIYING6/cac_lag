@@ -8,8 +8,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from envs.JSBSim.core.scheduler import COORDINATED_PHASE_ORDER, SimulationPhase
 from envs.JSBSim.system_configs import CombatConfig
-from envs.JSBSim.systems.coordination import ActionBlender, CommandExecutor, MissionGuidance
-from envs.JSBSim.systems.coordination.task_assignment import AssignedTask
+from envs.JSBSim.systems.command import ActionBlender, AssignedTask, CommandExecutor
+from envs.JSBSim.systems.path_planning import MissionGuidance
 
 
 class TestCoordinationUnit:
@@ -61,12 +61,12 @@ class TestCoordinationIntegration:
 
     def test_formation_blender_sets_wingman_waypoint(self):
         from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
+        from envs.JSBSim.systems.command import CommandCoordinator
 
         env = MultipleCombatEnv("3v3/NoWeapon/FormationSelfplay")
         combat = env.system_configs.get_combat()
         combat.enable_action_blender = True
-        env._action_blender = ActionBlender(combat)
-        env._command_executor = CommandExecutor.from_system_configs(env.system_configs)
+        env._command_coordinator = CommandCoordinator.from_system_configs(env.system_configs)
         env.seed(0)
         env.reset()
         env.step([env.action_space.sample() for _ in range(env.num_agents)])

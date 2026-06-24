@@ -7,12 +7,12 @@ from ..core.simulatior import AircraftSimulator, BaseSimulator
 from ..core.scheduler import SimulationScheduler
 from ..core.step_context import StepContext
 from ..system_configs import load_system_configs
-from ..systems.weapon_system import LaunchResult, WeaponSystem
-from ..systems.sensor_coordinator import SensorCoordinator
-from ..systems.formation import FormationManager
-from ..systems.command_decision import CommandCoordinator
-from ..systems.coordination import ActionBlender, CommandExecutor, MissionGuidance, reset_agent_coordination_state
-from ..systems.formation.formation_role import FormationRole
+from ..system_configs.aircraft_config import list_aircraft_presets
+from ..systems.weapon import LaunchResult, WeaponSystem
+from ..systems.perception import PerceptionCoordinator
+from ..systems.formation import FormationManager, FormationRole
+from ..systems.command import CommandCoordinator, reset_agent_coordination_state
+from ..systems.path_planning import PathPlanningCoordinator
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
 
@@ -68,43 +68,61 @@ class BaseEnv(gymnasium.Env):
         self.seed()
         self._scheduler = SimulationScheduler()
         self._weapon_system = WeaponSystem.from_system_configs(self.system_configs)
-        self._sensor_coordinator = SensorCoordinator.from_system_configs(self.system_configs)
+        self._perception_coordinator = PerceptionCoordinator.from_system_configs(self.system_configs)
         self._formation_manager = FormationManager.from_system_configs(self.system_configs)
         self._command_coordinator = CommandCoordinator.from_system_configs(self.system_configs)
-        self._command_executor = CommandExecutor.from_system_configs(self.system_configs)
-        combat = self.system_configs.get_combat()
-        self._mission_guidance = MissionGuidance(combat)
-        self._action_blender = ActionBlender(combat) if getattr(combat, "enable_action_blender", False) else None
+        self._path_planning_coordinator = PathPlanningCoordinator.from_system_configs(self.system_configs)
 
     def uses_coordinated_pipeline(self) -> bool:
         combat = self.system_configs.get_combat()
         return bool(
             getattr(combat, "enable_action_blender", False)
             or getattr(combat, "enable_auto_command_execution", False)
+            or getattr(combat, "enable_path_planning", False)
         )
 
     def blend_agent_action(self, agent, rl_action):
-        if self._action_blender is None:
-            return rl_action
-        guidance = self._mission_guidance.compute_guidance_action(agent)
-        return self._action_blender.blend(rl_action, guidance)
+        return self._command_coordinator.blend_agent_action(agent, rl_action)
 
     def _on_episode_reset(self):
         if hasattr(self, "_scheduler"):
             self._scheduler.reset(self)
         if hasattr(self, "_weapon_system"):
             self._weapon_system.reset(self)
-        if hasattr(self, "_sensor_coordinator"):
-            self._sensor_coordinator.reset(self)
+        if hasattr(self, "_perception_coordinator"):
+            self._perception_coordinator.reset(self)
         if hasattr(self, "_formation_manager"):
             self._formation_manager.reset(self)
         if hasattr(self, "_command_coordinator"):
             self._command_coordinator.reset(self)
-        if hasattr(self, "_command_executor"):
-            self._command_executor.reset(self)
+        if hasattr(self, "_path_planning_coordinator"):
+            self._path_planning_coordinator.reset(self)
+        combat = self.system_configs.get_combat()
         for sim in getattr(self, "_jsbsims", {}).values():
-            reset_agent_coordination_state(sim)
+            reset_agent_coordination_state(sim, combat)
         self._init_fuel_tracking()
+        self._aircraft_catalog = self._build_aircraft_catalog()
+
+    def _build_aircraft_catalog(self) -> Dict[str, Any]:
+        """Preset catalog + per-agent resolved types (≥2 aircraft types for acceptance)."""
+        agents = {}
+        for uid in self._jsbsims.keys():
+            cfg = self.system_configs.get_aircraft(uid)
+            agents[uid] = {
+                "aircraft_type": cfg.aircraft_type,
+                "jsbsim_model": cfg.jsbsim_model,
+                "name": cfg.name,
+                "hover_capable": bool(cfg.hover_capable),
+                "max_speed": float(cfg.max_speed),
+                "max_altitude": float(cfg.max_altitude),
+            }
+        types_in_scenario = sorted({entry["aircraft_type"] for entry in agents.values()})
+        return {
+            "schema_version": 1,
+            "presets": list_aircraft_presets(),
+            "agents": agents,
+            "types_in_scenario": types_in_scenario,
+        }
 
     def _init_fuel_tracking(self) -> None:
         combat = self.system_configs.get_combat()
@@ -121,20 +139,22 @@ class BaseEnv(gymnasium.Env):
     def load_simulator(self):
         self._jsbsims = {}     # type: Dict[str, AircraftSimulator]
         for uid, config in self.config.aircraft_configs.items():
+            aircraft_cfg = self.system_configs.get_aircraft(uid)
             self._jsbsims[uid] = AircraftSimulator(
                 uid=uid,
-                color=config.get("color", "Red"),
-                model=config.get("model", "f16"),
+                color=config.get("color", aircraft_cfg.color),
+                model=aircraft_cfg.jsbsim_model,
                 init_state=config.get("init_state"),
                 origin=getattr(self.config, 'battle_field_center', (120.0, 60.0, 0.0)),
                 sim_freq=self.sim_freq,
-                num_missiles=config.get("missile", 0))
+                num_missiles=config.get("missile", aircraft_cfg.missile_count))
             sim = self._jsbsims[uid]
+            sim.aircraft_type = aircraft_cfg.aircraft_type
             sim.formation_id = config.get("formation_id")
             sim.formation_role = FormationRole.from_string(config.get("formation_role", "free"))
             sim.formation_leader = None
             sim.formation_wingmen = []
-            reset_agent_coordination_state(sim)
+            reset_agent_coordination_state(sim, self.system_configs.get_combat())
         # Different teams have different uid[0]
         _default_team_uid = list(self._jsbsims.keys())[0][0]
         self.ego_ids = [uid for uid in self._jsbsims.keys() if uid[0] == _default_team_uid]
@@ -221,10 +241,14 @@ class BaseEnv(gymnasium.Env):
         """
         self.current_step += 1
         info = {"current_step": self.current_step}
+        if hasattr(self, "_aircraft_catalog"):
+            info["aircraft_catalog"] = self._aircraft_catalog
         unpacked_action = self._unpack(action)
         ctx = StepContext.from_env(self, unpacked_action, info)
         self._scheduler.run_physics_pipeline(self, ctx)
         info = ctx.info
+        if hasattr(self, "_aircraft_catalog"):
+            info["aircraft_catalog"] = self._aircraft_catalog
         self._step_info = info
 
         obs = self.get_obs()
@@ -256,6 +280,7 @@ class BaseEnv(gymnasium.Env):
                 "command_decision": bool(getattr(combat, "enable_command_decision", False)),
                 "action_blender": bool(getattr(combat, "enable_action_blender", False)),
                 "auto_command_execution": bool(getattr(combat, "enable_auto_command_execution", False)),
+                "path_planning": bool(getattr(combat, "enable_path_planning", False)),
             },
             "engagement_rule": getattr(combat, "engagement_rule", "WEAPONS_FREE"),
             "comm_max_range_m": float(getattr(combat, "comm_max_range_m", 200000.0)),

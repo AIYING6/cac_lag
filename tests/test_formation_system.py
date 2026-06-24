@@ -10,7 +10,9 @@ from envs.JSBSim.core.step_context import StepContext
 from envs.JSBSim.envs.multiplecombat_env import MultipleCombatEnv
 from envs.JSBSim.envs.singlecombat_env import SingleCombatEnv
 from envs.JSBSim.system_configs import CombatConfig, load_system_configs
-from envs.JSBSim.systems.formation import FormationManager, FormationRole
+from envs.JSBSim.systems.formation import FormationManager, FormationRole, FormationType
+from envs.JSBSim.systems.formation.formation import Formation
+from envs.JSBSim.systems.formation.formation_manager import FormationDatalink
 
 
 class _MockAircraft:
@@ -124,6 +126,83 @@ class TestFormationManagerUnit:
         ctx = StepContext(env=env, step_index=1, actions={}, info={})
         manager.update(env, ctx, event_bus=None)
         assert "formation" not in ctx.info
+
+
+class TestFormationUnit:
+
+    def test_wedge_and_abreast_slots_differ(self):
+        leader = _MockAircraft("A0100")
+        formation = Formation(
+            formation_id="red_a",
+            leader=leader,
+            wingmen=[_MockAircraft("A0200"), _MockAircraft("A0300")],
+            formation_type=FormationType.LINE_ABREAST,
+            spacing=500.0,
+        )
+        abreast = formation.get_desired_position(0)
+        formation.formation_type = FormationType.WEDGE
+        wedge = formation.get_desired_position(0)
+        assert not np.allclose(abreast, wedge)
+
+    def test_set_formation_type_respects_cooldown(self):
+        leader = _MockAircraft("A0100")
+        formation = Formation(
+            formation_id="red_a",
+            leader=leader,
+            wingmen=[_MockAircraft("A0200")],
+            formation_type=FormationType.LINE_ASTERN,
+            spacing=500.0,
+        )
+        formation.configure_runtime(switch_cooldown_s=5.0)
+        formation.update(0.2)
+        formation.set_formation_type(FormationType.WEDGE)
+        assert formation.formation_type == FormationType.WEDGE
+        formation._update_formation_for_tactical_state()
+        assert formation.formation_type == FormationType.WEDGE
+        formation._current_time = 10.0
+        formation._tactical_state = "engage"
+        formation._dynamic_formation_enabled = True
+        formation._update_formation_for_tactical_state()
+        assert formation.formation_type == FormationType.WEDGE
+
+    def test_reorganize_downgrades_wedge_after_loss(self):
+        leader = _MockAircraft("A0100")
+        wing_a = _MockAircraft("A0200")
+        wing_b = _MockAircraft("A0300")
+        wing_c = _MockAircraft("A0400")
+        formation = Formation(
+            formation_id="red_a",
+            leader=leader,
+            wingmen=[wing_a, wing_b, wing_c],
+            formation_type=FormationType.WEDGE,
+            spacing=500.0,
+        )
+        formation.configure_runtime(auto_adjust=True)
+        wing_b.is_alive = False
+        wing_c.is_alive = False
+        formation.update(0.2)
+        assert formation.formation_type == FormationType.LINE_ASTERN
+        assert len(formation.wingmen) == 1
+
+    def test_heading_tolerance_affects_in_formation(self):
+        leader = _MockAircraft("A0100", position=[0, 0, 0], yaw_deg=0.0)
+        wingman = _MockAircraft("A0200", position=[-900, 0, 0], yaw_deg=0.0)
+        wingman.get_velocity = lambda: np.array([-200.0, 0.0, 0.0])
+        formation = Formation(
+            formation_id="red_a",
+            leader=leader,
+            wingmen=[wingman],
+            formation_type=FormationType.LINE_ASTERN,
+            spacing=900.0,
+        )
+        in_slot, _ = formation.check_wingman_position(wingman, tolerance=500.0)
+        assert in_slot
+        in_slot_with_heading, _ = formation.check_wingman_position(
+            wingman,
+            tolerance=500.0,
+            heading_tolerance_deg=45.0,
+        )
+        assert not in_slot_with_heading
 
 
 class TestFormationIntegration:

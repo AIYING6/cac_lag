@@ -204,7 +204,7 @@ class TestCommunicationIntegration:
 
     def test_communication_disabled_skips_shared_tracks(self):
         env = SingleCombatEnv("1v1/DodgeMissile/SensorSelfplay")
-        assert not env._sensor_coordinator.communication_enabled
+        assert not env._perception_coordinator.communication_enabled
         env.seed(0)
         env.reset()
         _, _, _, info = env.step(_neutral_actions(env))
@@ -335,7 +335,7 @@ class TestMissileIntegration:
 
     def test_2v2_shoot_sensor_launch_and_detect_missile(self):
         env = MultipleCombatEnv("2v2/ShootMissile/SensorSelfplay")
-        assert env._sensor_coordinator.enabled
+        assert env._perception_coordinator.enabled
         env.seed(0)
         env.reset()
         parent = env.agents["A0100"]
@@ -478,7 +478,7 @@ class TestSubsystemPipeline:
 
     def test_sensor_disabled_skips_attachment(self):
         env = SingleCombatEnv("1v1/NoWeapon/Selfplay")
-        assert not env._sensor_coordinator.enabled
+        assert not env._perception_coordinator.enabled
         env.seed(0)
         env.reset()
         assert not hasattr(env.agents["A0100"], "sensor_system")

@@ -70,6 +70,8 @@ class SimulationScheduler:
                 self._task_step(env, ctx)
             else:
                 raise ValueError(f"Unknown simulation phase: {phase}")
+        if hasattr(env, "_perception_coordinator"):
+            env._perception_coordinator.finalize_comm_messages(env, ctx, self.event_bus)
         self.event_bus.emit(SimEventType.STEP_END, step=ctx.step_index)
 
     def _resolve_phase_order(self, env) -> List[str]:
@@ -98,14 +100,14 @@ class SimulationScheduler:
         coordinated = hasattr(env, "uses_coordinated_pipeline") and env.uses_coordinated_pipeline()
         if not coordinated and hasattr(env, "_weapon_system"):
             env._weapon_system.update(env, ctx, self.event_bus)
-        if hasattr(env, "_sensor_coordinator"):
-            env._sensor_coordinator.update(env, ctx, self.event_bus)
+        if hasattr(env, "_perception_coordinator"):
+            env._perception_coordinator.update(env, ctx, self.event_bus)
         if hasattr(env, "_formation_manager"):
             env._formation_manager.update(env, ctx, self.event_bus)
         if hasattr(env, "_command_coordinator"):
             env._command_coordinator.update(env, ctx, self.event_bus)
-        if hasattr(env, "_command_executor"):
-            env._command_executor.update(env, ctx)
+        if hasattr(env, "_path_planning_coordinator"):
+            env._path_planning_coordinator.update(env, ctx)
         self.event_bus.emit(SimEventType.SYSTEMS_UPDATE, step=ctx.step_index)
 
     def _weapon_update(self, env, ctx: StepContext) -> None:

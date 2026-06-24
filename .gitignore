@@ -1,6 +1,8 @@
 # ignore files
 test.py
 results
+scripts/results/
+tests/results/
 
 # JSBSim aircraft/engine data (git submodule: envs/JSBSim/data)
 envs/JSBSim/data/
