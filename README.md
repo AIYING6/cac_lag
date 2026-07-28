@@ -39,7 +39,7 @@ conda create -n jsbsim python=3.8
 conda activate jsbsim
 
 # install dependency
-pip install torch pymap3d jsbsim==1.1.6 geographiclib gym==0.20.0 wandb icecream setproctitle
+pip install torch pymap3d jsbsim==1.1.6 geographiclib gym==0.20.0 swanlab icecream setproctitle
 ```
 
 - Download Shapely‑1.7.1‑cp38‑cp38‑win_amd64.whl from [here](https://www.lfd.uci.edu/~gohlke/pythonlibs/#shapely), and `pip install shapely` from local file.
@@ -94,7 +94,7 @@ It can be adapted to other tasks by modifying a few parameter settings.
 
 The description of parameter setting refers to `config.py`.
 Note that we set parameters `--use-selfplay --selfplay-algorithm --n-choose-opponents --use-eval --n-eval-rollout-threads --eval-interval --eval-episodes` in selfplay-setting training. `--use-prior` is only set true for shoot missile tasks.
-We use wandb to track the training process. If you set `--use-wandb`, please replace the `--wandb-name` with your name. 
+We use [SwanLab](https://swanlab.cn) to track the training process. Enable it with `--use-swanlab`; use `--swanlab-mode local` for offline logging. See `docs/swanlab.md`. 
 
 ### Evaluate and Render
 ```bash
@@ -142,3 +142,4 @@ If you find this repo useful, pleased use the following citation:
   journal = {GitHub repository},
   howpublished = {\url{https://github.com/liuqh16/CloseAirCombat}},
 }
+# cac_lag
