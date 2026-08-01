@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ...utils.utils import stable_hash_int
+
 
 def resolve_target(env, target_uid: str):
     if env is None or not target_uid:
@@ -19,8 +21,8 @@ def _rng_for(combat, step_index: int, agent_uid: str, target_uid: str):
     seed = (
         int(getattr(combat, "measurement_noise_seed", 0))
         + int(step_index) * 9973
-        + hash(agent_uid) % 100000
-        + hash(target_uid) % 100000
+        + stable_hash_int(agent_uid) % 100000
+        + stable_hash_int(target_uid) % 100000
     )
     return np.random.RandomState(seed & 0xFFFFFFFF)
 
@@ -161,6 +163,8 @@ def enrich_sensor_snapshot(
         {
             "perception_schema_version": 1,
             "detection_range_m": max_range,
+            "azimuth_fov_deg": float(radar.config.azimuth_fov) if radar is not None else 0.0,
+            "elevation_fov_deg": float(radar.config.elevation_fov) if radar is not None else 0.0,
             "detection_min_range_m": float(getattr(combat, "detection_min_range_m", 10000.0)),
             "track_capacity": track_capacity,
             "active_air_tracks": active_air,

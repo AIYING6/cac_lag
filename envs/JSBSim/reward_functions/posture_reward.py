@@ -33,7 +33,9 @@ class PostureReward(BaseRewardFunction):
         Returns:
             (float): reward
         """
-        new_reward = 0
+        new_reward = 0.0
+        orientation_reward = 0.0
+        range_reward = 0.0
         # feature: (north, east, down, vn, ve, vd)
         ego_feature = np.hstack([env.agents[agent_id].get_position(),
                                  env.agents[agent_id].get_velocity()])

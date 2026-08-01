@@ -17,13 +17,18 @@ class SensorSystem:
         radar_on: bool = True,
         eo_enabled: bool = False,
         eo_identification_range_m: float = 30000.0,
+        max_air_tracks: Optional[int] = None,
     ):
         self.owner = owner
         self._radar: Optional[Radar] = None
         self._eo: Optional[EOSensor] = None
         self._shared_tracks: List[SharedTrack] = []
         if radar_config is not None:
-            self._radar = Radar(radar_config, owner)
+            self._radar = Radar(
+                radar_config,
+                owner,
+                max_tracks=max_air_tracks,
+            )
             if radar_on:
                 self._radar.turn_on()
         if eo_enabled:

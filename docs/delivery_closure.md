@@ -130,11 +130,14 @@ git status
 | 类型 | 文件 |
 |------|------|
 | **收尾** | 本文 |
+| **正式验收** | [项目验收报告.md](./项目验收报告.md) |
 | **总验收** | [simulation_acceptance_report.md](./simulation_acceptance_report.md) |
 | **分册** | perception / communication / command / assessment `*_acceptance_report.md` |
 | **重建计划** | [simulation_rebuild_plan.md](./simulation_rebuild_plan.md)（阶段 1–5 + 5f ✅；5e P2+ 冻结） |
 | **指标计划** | [technical_requirements_implementation_plan.md](./technical_requirements_implementation_plan.md)（P1 ✅；P2+ 冻结） |
 | **维护** | [maintenance_runbook.md](./maintenance_runbook.md) |
+| **RL vs 子系统** | [rl_training_vs_subsystem_acceptance.md](./rl_training_vs_subsystem_acceptance.md) |
+| **RL+子系统收敛草案** | [rl_subsystem_integration_plan.md](./rl_subsystem_integration_plan.md) |
 
 ---
 

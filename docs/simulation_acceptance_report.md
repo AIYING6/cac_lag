@@ -170,9 +170,29 @@
 
 ## 5. 测试执行记录
 
-**执行环境：** Windows 10；Python 3.11；`D:\Code\RL\LAG-master`
+**执行环境：** Windows 10；Python 3.11（`.venv`）；`D:\Code\RL\LAG-master`；`PYTHONNOUSERSITE=1`
 
-### 5.1 子系统专项回归（2026-06-24）
+### 5.1 三层回归脚本（2026-06-24 复验）
+
+```powershell
+# quick 层（日常维护，~12 s）
+.\scripts\smoke_regression.ps1
+# → 59 passed, 26 skipped in 11.85s
+
+# subsystems 层（子系统专项，~5 s）
+.\scripts\smoke_regression.ps1 -Tier subsystems
+# → 93 passed, 1 deselected in 5.00s
+```
+
+| 层级 | 命令 | 结果 | 耗时 |
+|------|------|------|------|
+| quick | `smoke_regression.ps1` | **59 passed**, 26 skipped | ~12 s |
+| subsystems | `smoke_regression.ps1 -Tier subsystems` | **93 passed**, 1 deselected | ~5 s |
+| full | `smoke_regression.ps1 -Tier full` | 历史基线 **214 passed** | ~1 h+ |
+
+**26 skipped 说明：** 分层 RL / torch 集成用例在 venv 下因 torch DLL 或依赖缺失 skip，属预期行为（见 `conftest.py`），不影响仿真后端验收结论。
+
+### 5.2 子系统专项拆分（2026-06-24）
 
 ```powershell
 # 通信（排除 torch 集成用例）
@@ -191,9 +211,25 @@ pytest tests/test_command_phase1.py tests/test_command_phase2.py `
 pytest tests/test_perception_measurement.py tests/test_sensor_fusion.py `
        tests/test_perception_phase3.py tests/test_perception_integration.py -q
 # → 17 passed
+
+# 评估
+pytest tests/test_threat_assessment.py tests/test_battlefield_assessment.py `
+       tests/test_combat_effectiveness.py tests/test_assessment_integration.py `
+       tests/test_benchmark_metrics.py -q
+# → 18 passed
 ```
 
-### 5.2 全量回归（历史基线）
+### 5.3 演示脚本冒烟（2026-06-24）
+
+```powershell
+python scripts/demo/comm_acceptance_demo.py --config 3v3/NoWeapon/CommAcceptance --steps 10
+# → 6 机 link=up，comm_max_range_m=2000，message_types: LINK_STATUS, TRACK_SHARE
+
+python scripts/demo/command_acceptance_demo.py --config 5v5/NoWeapon/CommandAcceptance --steps 20
+python scripts/demo/assessment_acceptance_demo.py --steps 20
+```
+
+### 5.4 全量回归（历史基线）
 
 ```powershell
 pytest tests/ -v
@@ -306,6 +342,7 @@ python scripts/demo/comm_acceptance_demo.py --config 3v3/NoWeapon/CommAcceptance
 
 | 类型 | 文件 |
 |------|------|
+| **交付** | [项目验收报告.md](./项目验收报告.md)（正式收口） |
 | **总册** | [simulation_acceptance_report.md](./simulation_acceptance_report.md)（本文） |
 | **分册** | [perception_acceptance_report.md](./perception_acceptance_report.md) |
 | | [communication_acceptance_report.md](./communication_acceptance_report.md) |

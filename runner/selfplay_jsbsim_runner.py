@@ -101,6 +101,8 @@ class SelfplayJSBSimRunner(JSBSimRunner):
 
     def insert(self, data: List[np.ndarray]):
         obs, actions, rewards, dones, action_log_probs, values, rnn_states_actor, rnn_states_critic = data
+        track_rewards = rewards[:, :self.num_agents // 2, ...]
+        self._track_step_rewards(track_rewards, dones)
 
         dones_env = np.all(dones.squeeze(axis=-1), axis=-1)
 
@@ -125,6 +127,7 @@ class SelfplayJSBSimRunner(JSBSimRunner):
     @torch.no_grad()
     def eval(self, total_num_steps):
         logging.info("\nStart evaluation...")
+        self.eval_trace.begin_eval(total_num_steps)
         self.policy.prep_rollout()
         total_episodes = 0
         episode_rewards, opponent_episode_rewards = [], []
@@ -148,6 +151,9 @@ class SelfplayJSBSimRunner(JSBSimRunner):
                 self.eval_opponent_policy.prep_rollout()
                 eval_cur_opponent_idx += 1
                 logging.info(f" Load opponent {policy_idx} for evaluation ({total_episodes}/{self.eval_episodes})")
+
+                if self.eval_trace.enabled:
+                    self.eval_trace.on_env_reset(list(range(self.n_eval_rollout_threads)))
 
                 # reset obs/rnn/mask
                 obs = self.eval_envs.reset()
@@ -199,6 +205,12 @@ class SelfplayJSBSimRunner(JSBSimRunner):
             cumulative_rewards += eval_rewards
             episode_rewards.append(cumulative_rewards[dones_env == True])
             cumulative_rewards[dones_env == True] = 0
+
+            if self.eval_trace.enabled:
+                for env_idx in range(self.n_eval_rollout_threads):
+                    self.eval_trace.observe_env(env_idx, eval_rewards[env_idx], eval_infos[env_idx])
+                    if dones_env[env_idx]:
+                        self.eval_trace.finish_episode(env_idx, terminated_early=True)
             
             # Tacview real time render
             if self.render_mode == "real_time":
@@ -244,9 +256,15 @@ class SelfplayJSBSimRunner(JSBSimRunner):
         eval_infos = {}
         eval_infos['eval_average_episode_rewards'] = eval_average_episode_rewards.mean()
         eval_infos['latest_elo'] = self.latest_elo
+        eval_infos.update(self.eval_trace.end_eval())
         logging.info(" eval average episode rewards: " + str(eval_infos['eval_average_episode_rewards']))
         logging.info(" latest elo score: " + str(self.latest_elo))
-        self.log_info(eval_infos, total_num_steps)
+        wins = int(np.sum(actual_score == 1))
+        ties = int(np.sum(actual_score == 0.5))
+        losses = int(np.sum(actual_score == 0))
+        self.after_eval_log(
+            eval_infos, total_num_steps, selfplay_wlt=(wins, losses, ties)
+        )
         logging.info("...End evaluation")
 
         # [Selfplay] Reset opponent for the following training

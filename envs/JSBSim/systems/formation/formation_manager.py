@@ -280,6 +280,9 @@ class FormationManager:
             return self._formations.get(formation_id)
         return None
 
+    def get_formation(self, formation_id: str) -> Optional[Formation]:
+        return self._formations.get(str(formation_id))
+
     def create_formation(
         self,
         formation_id: str,
@@ -509,7 +512,11 @@ class FormationManager:
                 "formation_type": formation.formation_type.name,
                 "spacing": formation.spacing,
                 "leader_uid": formation.leader.uid if formation.leader else None,
-                "wingmen_uids": [wingman.uid for wingman in formation.wingmen if wingman.is_alive],
+                "wingmen_uids": list(
+                    dict.fromkeys(
+                        wingman.uid for wingman in formation.wingmen if wingman.is_alive
+                    )
+                ),
                 "history": list(self._formation_history.get(formation_id, [])[-20:]),
             }
             for formation_id, formation in self._formations.items()

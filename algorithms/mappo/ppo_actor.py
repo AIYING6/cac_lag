@@ -20,6 +20,9 @@ class PPOActor(nn.Module):
         self.recurrent_hidden_size = args.recurrent_hidden_size
         self.recurrent_hidden_layers = args.recurrent_hidden_layers
         self.tpdv = dict(dtype=torch.float32, device=device)
+        self.use_prior = args.use_prior
+        self.team_size = int(getattr(args, "team_size", 0) or 0)
+        self.shoot_prior_extra_obs_dim = int(getattr(args, "shoot_prior_extra_obs_dim", 0) or 0)
         # (1) feature extraction module
         self.base = MLPBase(obs_space, self.hidden_size, self.activation_id, self.use_feature_normalization)
         # (2) rnn module
@@ -32,17 +35,30 @@ class PPOActor(nn.Module):
 
         self.to(device)
 
+    def _shoot_prior_kwargs(self, obs):
+        if not self.use_prior:
+            return {}
+        from ..utils.shoot_prior import compute_shoot_prior
+
+        alpha0, beta0 = compute_shoot_prior(
+            obs,
+            team_size=self.team_size or None,
+            extra_obs_dim=self.shoot_prior_extra_obs_dim,
+        )
+        return {"alpha0": alpha0.to(**self.tpdv), "beta0": beta0.to(**self.tpdv)}
+
     def forward(self, obs, rnn_states, masks, deterministic=False):
         obs = check(obs).to(**self.tpdv)
         rnn_states = check(rnn_states).to(**self.tpdv)
         masks = check(masks).to(**self.tpdv)
+        prior_kwargs = self._shoot_prior_kwargs(obs)
 
         actor_features = self.base(obs)
 
         if self.use_recurrent_policy:
             actor_features, rnn_states = self.rnn(actor_features, rnn_states, masks)
 
-        actions, action_log_probs = self.act(actor_features, deterministic)
+        actions, action_log_probs = self.act(actor_features, deterministic, **prior_kwargs)
 
         return actions, action_log_probs, rnn_states
 
@@ -51,6 +67,7 @@ class PPOActor(nn.Module):
         rnn_states = check(rnn_states).to(**self.tpdv)
         action = check(action).to(**self.tpdv)
         masks = check(masks).to(**self.tpdv)
+        prior_kwargs = self._shoot_prior_kwargs(obs)
 
         if active_masks is not None:
             active_masks = check(active_masks).to(**self.tpdv)
@@ -60,6 +77,6 @@ class PPOActor(nn.Module):
         if self.use_recurrent_policy:
             actor_features, rnn_states = self.rnn(actor_features, rnn_states, masks)
 
-        action_log_probs, dist_entropy = self.act.evaluate_actions(actor_features, action, active_masks)
+        action_log_probs, dist_entropy = self.act.evaluate_actions(actor_features, action, active_masks, **prior_kwargs)
 
         return action_log_probs, dist_entropy

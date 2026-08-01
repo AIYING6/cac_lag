@@ -4,7 +4,8 @@ from typing import Optional
 
 import numpy as np
 
-from ..command.tracking_modes import compute_tracking_guidance
+from ..command.task_assignment import AssignedTask
+from ..command.tracking_modes import compute_rtb_guidance, compute_tracking_guidance
 
 
 class MissionGuidance:
@@ -21,4 +22,7 @@ class MissionGuidance:
         waypoint = getattr(agent, "mission_waypoint", None)
         if waypoint is None:
             return None
-        return compute_tracking_guidance(agent, np.asarray(waypoint, dtype=float), self._combat)
+        combat = self._combat
+        if getattr(agent, "assigned_task", None) == AssignedTask.RTB:
+            return compute_rtb_guidance(agent, np.asarray(waypoint, dtype=float), combat)
+        return compute_tracking_guidance(agent, np.asarray(waypoint, dtype=float), combat)

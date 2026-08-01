@@ -145,6 +145,7 @@ class TestTeamDatalink:
 
         datalink = TeamDatalink()
         datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
+        ss_b.apply_shared_tracks(datalink.get_shared_for("A0200"), step_index=1)
         assert "B0100" in ss_b.get_shared_aircraft_uids()
 
     def test_share_respects_comm_range(self):
@@ -164,10 +165,12 @@ class TestTeamDatalink:
 
         datalink = TeamDatalink(max_range_m=50000.0)
         datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
+        ss_b.apply_shared_tracks(datalink.get_shared_for("A0200"), step_index=1)
         assert ss_b.get_shared_aircraft_uids() == []
 
         datalink.reset(max_range_m=80000.0)
         datalink.share(_Env(), {"A0100": ss_a, "A0200": ss_b})
+        ss_b.apply_shared_tracks(datalink.get_shared_for("A0200"), step_index=2)
         assert "B0100" in ss_b.get_shared_aircraft_uids()
 
 

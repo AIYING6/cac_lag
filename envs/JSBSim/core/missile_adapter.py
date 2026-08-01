@@ -8,6 +8,11 @@ if TYPE_CHECKING:
 
 def apply_missile_config(missile: MissileSimulator, config: "MissileConfig") -> None:
     """Apply system_configs missile parameters to a legacy MissileSimulator."""
+    # Guaranteed-hit chase owns terminal _Rc/_t_max; do not clobber them each update.
+    if bool(getattr(missile, "_guaranteed_hit", False)):
+        missile._nyz_max = float(config.max_overload)
+        missile.model = config.model
+        return
     missile._t_max = float(config.flight_time)
     missile._Rc = float(config.kill_radius)
     missile._nyz_max = float(config.max_overload)

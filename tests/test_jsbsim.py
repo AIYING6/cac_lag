@@ -258,7 +258,7 @@ class TestJSBSimRunner:
         # run dir
         run_dir = Path(os.path.dirname(os.path.abspath(__file__)) + "/results") \
             / all_args.env_name / all_args.scenario_name / all_args.algorithm_name / all_args.experiment_name
-        assert not all_args.use_wandb
+        assert not all_args.use_swanlab
         if not run_dir.exists():
             os.makedirs(str(run_dir))
         # env init

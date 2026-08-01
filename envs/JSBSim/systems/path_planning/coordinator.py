@@ -91,6 +91,8 @@ class PathPlanningCoordinator:
             self._patrol_index[uid] = 0
             self._last_goal[uid] = None
             env.agents[uid].path_goal = None
+            env.agents[uid]._force_polyline_track = False
+            env.agents[uid]._polyline_route = None
 
     def _load_patrol_routes(self, env) -> Dict[str, List[np.ndarray]]:
         routes: Dict[str, List[np.ndarray]] = {}
@@ -120,13 +122,107 @@ class PathPlanningCoordinator:
             role = getattr(agent, "formation_role", FormationRole.FREE)
             if role.is_leader:
                 return self._patrol_routes[formation_id]
+            # Patrol / avoidance: every member may follow the formation polyline
+            # when decision clears LEADER role or wingmen lose slot tracking.
+            if getattr(agent, "assigned_task", AssignedTask.FREE) in (
+                AssignedTask.PATROL,
+                AssignedTask.FREE,
+                AssignedTask.FORMATION,
+            ):
+                return self._patrol_routes[formation_id]
         return None
 
-    def _resolve_goal(self, agent, env, ctx) -> Optional[np.ndarray]:
-        path_goal = getattr(agent, "path_goal", None)
-        if path_goal is not None:
-            return np.asarray(path_goal, dtype=float)
+    def _is_avoidance_polyline(self, env) -> bool:
+        preset = str(getattr(getattr(env, "config", None), "cluster_preset", "") or "").lower()
+        return preset == "cluster_avoidance"
 
+    def _patrol_arrival_m(self, agent, *, tight: bool = False) -> float:
+        planner = self._planners.get(agent.uid)
+        radius = float(getattr(planner, "_waypoint_radius", 500.0) or 500.0) if planner else 500.0
+        if tight:
+            # Vertex capture for avoidance: stay on the current edge until near the corner.
+            return min(max(radius, 120.0), 180.0)
+        # Capture past spawn-on-WP0; not used for avoidance carrot advance.
+        return max(radius, 400.0)
+
+    def _skip_reached_patrol_waypoints(self, agent, route: List[np.ndarray], arrival: float) -> int:
+        """Advance index past waypoints already within capture (e.g. spawn on WP0)."""
+        if not route:
+            return 0
+        pos = np.asarray(agent.get_position(), dtype=float)
+        idx = int(self._patrol_index.get(agent.uid, 0) or 0) % len(route)
+        advanced = False
+        # Leave the final point for hold / loop wrap; advance through earlier reached WPs.
+        while idx < len(route) - 1:
+            dist = float(np.linalg.norm(pos[:2] - np.asarray(route[idx], dtype=float)[:2]))
+            if dist > arrival:
+                break
+            idx += 1
+            advanced = True
+        if advanced:
+            self._patrol_index[agent.uid] = idx
+            agent.path_goal = None
+            self._last_goal[agent.uid] = None
+            planner = self._planners.get(agent.uid)
+            if planner is not None:
+                planner.reset()
+        return idx
+
+    def _segment_carrot_goal(
+        self,
+        pos: np.ndarray,
+        route: List[np.ndarray],
+        seg_i: int,
+        *,
+        lookahead_m: float = 450.0,
+    ) -> np.ndarray:
+        """Look-ahead point on edge route[seg_i]→route[seg_i+1] (prevents corner cutting)."""
+        if seg_i >= len(route) - 1:
+            return np.asarray(route[-1], dtype=float).copy()
+        a = np.asarray(route[seg_i], dtype=float)
+        b = np.asarray(route[seg_i + 1], dtype=float)
+        ab = b[:2] - a[:2]
+        length = float(np.linalg.norm(ab))
+        if length < 1.0:
+            return b.copy()
+        t = float(np.dot(pos[:2] - a[:2], ab) / (length * length))
+        t = float(np.clip(t, 0.0, 1.0))
+        along = t * length + float(lookahead_m)
+        if along >= length:
+            return b.copy()
+        frac = along / length
+        goal = a.copy()
+        goal[0] = a[0] + (b[0] - a[0]) * frac
+        goal[1] = a[1] + (b[1] - a[1]) * frac
+        goal[2] = a[2] + (b[2] - a[2]) * frac
+        return goal
+
+    def _resolve_avoidance_goal(self, agent, route: List[np.ndarray]) -> np.ndarray:
+        """Track current polyline segment; advance only near segment end."""
+        if len(route) < 2:
+            return np.asarray(route[0], dtype=float).copy()
+        pos = np.asarray(agent.get_position(), dtype=float)
+        arrival = self._patrol_arrival_m(agent, tight=True)
+        seg_i = int(self._patrol_index.get(agent.uid, 0) or 0)
+        seg_i = max(0, min(seg_i, len(route) - 1))
+        # Advance when near the end of the current segment (not a distant next vertex).
+        while seg_i < len(route) - 1:
+            end = np.asarray(route[seg_i + 1], dtype=float)
+            dist_end = float(np.linalg.norm(pos[:2] - end[:2]))
+            if dist_end > arrival:
+                break
+            seg_i += 1
+            agent.path_goal = None
+            self._last_goal[agent.uid] = None
+            planner = self._planners.get(agent.uid)
+            if planner is not None:
+                planner.reset()
+        self._patrol_index[agent.uid] = seg_i
+        if seg_i >= len(route) - 1:
+            return np.asarray(route[-1], dtype=float).copy()
+        return self._segment_carrot_goal(pos, route, seg_i, lookahead_m=450.0)
+
+    def _resolve_goal(self, agent, env, ctx) -> Optional[np.ndarray]:
         assigned_task = getattr(agent, "assigned_task", AssignedTask.FREE)
         if assigned_task == AssignedTask.ATTACK:
             target = getattr(agent, "assigned_target", None)
@@ -136,9 +232,20 @@ class PathPlanningCoordinator:
         if assigned_task in (AssignedTask.PATROL, AssignedTask.FORMATION, AssignedTask.FREE):
             route = self._route_for_agent(agent)
             if route:
-                idx = self._patrol_index.get(agent.uid, 0) % len(route)
+                # Polyline track must win over stale path_goal (which cut corners).
+                if self._is_avoidance_polyline(env):
+                    return self._resolve_avoidance_goal(agent, route)
+                path_goal = getattr(agent, "path_goal", None)
+                if path_goal is not None:
+                    return np.asarray(path_goal, dtype=float)
+                idx = self._skip_reached_patrol_waypoints(
+                    agent, route, self._patrol_arrival_m(agent)
+                )
                 return route[idx].copy()
 
+        path_goal = getattr(agent, "path_goal", None)
+        if path_goal is not None:
+            return np.asarray(path_goal, dtype=float)
         return None
 
     def _phase_name_for_agent(self, agent, ctx) -> Optional[str]:
@@ -173,13 +280,45 @@ class PathPlanningCoordinator:
         if not self.enabled:
             return
 
+        # Avoidance mission delegation: only during PENETRATION / REPLAN_PENDING.
+        # During TAKEOFF / FORM_UP / RTB the normal per-agent planner loop must
+        # still run so that each aircraft receives a basic mission_waypoint.
+        preset = str(getattr(getattr(env, "config", None), "cluster_preset", "") or "").lower()
+        cluster_coord = getattr(env, "_cluster_coordinator", None)
+
+        if (
+            preset == "cluster_avoidance"
+            and cluster_coord is not None
+            and hasattr(cluster_coord, "sync_avoidance_guidance")
+        ):
+            avoidance = getattr(cluster_coord, "_avoidance", None)
+            avoidance_phase = getattr(getattr(avoidance, "phase", None), "value", None)
+            if avoidance_phase in ("penetration", "replan_pending"):
+                state = cluster_coord.sync_avoidance_guidance(env, ctx)
+                ctx.info["path_planning"] = {
+                    "cluster_avoidance": state,
+                }
+                return
+            else:
+                # Publish avoidance state but fall through to normal planners.
+                state = avoidance.state_dict() if avoidance is not None else {}
+                ctx.info["cluster_avoidance"] = state
+
         combat = self.system_configs.get_combat()
         replan_interval = float(getattr(combat, "path_replan_interval", 1.0))
         snapshot: Dict[str, dict] = {}
 
+        cluster_phase = str(getattr(env, "_cluster_phase", "") or "").lower()
         for uid, planner in self._planners.items():
             agent = env.agents.get(uid)
             if agent is None or not agent.is_alive:
+                continue
+            # RTB / complete / parked: never overwrite per-aircraft birth pose.
+            if getattr(agent, "assigned_task", AssignedTask.FREE) == AssignedTask.RTB:
+                continue
+            if bool(getattr(agent, "_rtb_home_reached", False) or getattr(agent, "_rtb_parked", False)):
+                continue
+            if cluster_phase in ("rtb", "complete") and uid in (getattr(env, "ego_ids", []) or []):
                 continue
 
             situation = ctx.info.get("situation", {}).get(uid, {})
@@ -225,6 +364,7 @@ class PathPlanningCoordinator:
                 snapshot[uid]["command_phase"] = phase_name
             if goal is not None:
                 snapshot[uid]["goal"] = goal.tolist()
+                snapshot[uid]["patrol_index"] = int(self._patrol_index.get(uid, 0) or 0)
             if agent.mission_waypoint is not None:
                 snapshot[uid]["mission_waypoint"] = np.asarray(agent.mission_waypoint, dtype=float).tolist()
 
@@ -232,11 +372,74 @@ class PathPlanningCoordinator:
 
     def _advance_patrol_if_reached(self, agent, planner: PathPlanner) -> None:
         route = self._route_for_agent(agent)
-        if not route or planner.current_path is None:
+        if not route:
             return
-        if planner.current_path.waypoints:
+        idx = int(self._patrol_index.get(agent.uid, 0) or 0) % len(route)
+        pos = np.asarray(agent.get_position(), dtype=float)
+        arrival = self._patrol_arrival_m(agent)
+        dist = float(np.linalg.norm(pos[:2] - np.asarray(route[idx], dtype=float)[:2]))
+        if dist > arrival:
             return
-        idx = self._patrol_index.get(agent.uid, 0)
-        self._patrol_index[agent.uid] = (idx + 1) % len(route)
-        agent.path_goal = route[self._patrol_index[agent.uid]].copy()
+        if idx >= len(route) - 1:
+            # Hold last waypoint (avoid wrapping which looks like teleport across the polygon).
+            return
+        next_idx = idx + 1
+        self._patrol_index[agent.uid] = next_idx
+        agent.path_goal = route[next_idx].copy()
         self._last_goal[agent.uid] = None
+        planner.reset()
+
+    def _bind_avoidance_formation_offset(self, env, agent) -> None:
+        """Assign body-frame slot so rail-follow members stay in wedge/line, not stacked."""
+        from ..command.tracking_modes import polyline_formation_rel_offset
+
+        formation = getattr(agent, "formation", None)
+        if formation is not None and getattr(formation, "wingmen", None) is not None:
+            role = getattr(agent, "formation_role", FormationRole.FREE)
+            if role.is_leader or agent is getattr(formation, "leader", None):
+                agent._polyline_formation_rel = np.zeros(3, dtype=float)
+                return
+            try:
+                wi = list(formation.wingmen).index(agent)
+                agent._polyline_formation_rel = np.asarray(
+                    formation.get_desired_position(wi), dtype=float
+                ).copy()
+                return
+            except Exception:
+                pass
+
+        fleet: List[str] = []
+        ego_ids = set(getattr(env, "ego_ids", []) or [])
+        for uid, other in (getattr(env, "agents", {}) or {}).items():
+            if other is None or not getattr(other, "is_alive", True):
+                continue
+            color = str(getattr(other, "color", "")).lower()
+            if color == "red" or uid in ego_ids:
+                fleet.append(str(uid))
+        fleet.sort()
+        try:
+            idx = fleet.index(str(agent.uid))
+        except ValueError:
+            idx = 0
+
+        combat = self.system_configs.get_combat()
+        spacing = float(getattr(combat, "formation_target_spacing_m", 250.0) or 250.0)
+        # Combat YAML default (1000 m) is too wide for map-scale avoidance demos.
+        if spacing < 120.0 or spacing > 500.0:
+            spacing = 250.0
+        ftype = str(
+            getattr(getattr(env, "config", None), "formation_type", None)
+            or getattr(combat, "default_formation_type", None)
+            or "wedge"
+        )
+        # Prefer first formation plan entry when present.
+        plans = getattr(getattr(env, "config", None), "formations_plan", None) or []
+        if isinstance(plans, list) and plans:
+            ftype = str(plans[0].get("formation_type") or ftype)
+        agent._polyline_formation_rel = polyline_formation_rel_offset(
+            fleet_index=idx,
+            formation_type=ftype,
+            spacing_m=spacing,
+        )
+        leader = (getattr(env, "agents", {}) or {}).get(fleet[0]) if fleet else None
+        agent._polyline_s_leader = leader if leader is not None and leader is not agent else None

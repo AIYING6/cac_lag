@@ -47,9 +47,11 @@ class WeaponSystem:
         combat = self.system_configs.get_combat()
         for agent_id, agent in env.agents.items():
             init_agent_engagement(agent, combat)
-        self._remaining_missiles = {
-            agent_id: agent.num_missiles for agent_id, agent in env.agents.items()
-        }
+        self._remaining_missiles = {}
+        for agent_id, agent in env.agents.items():
+            remaining = int(agent.num_missiles)
+            self._remaining_missiles[agent_id] = remaining
+            agent.num_left_missiles = remaining
         self._last_shoot_step = {
             agent_id: -combat.min_attack_interval for agent_id in env.agents.keys()
         }
@@ -60,6 +62,16 @@ class WeaponSystem:
 
     def get_remaining_count(self, agent_uid: str) -> int:
         return self._remaining_missiles.get(agent_uid, 0)
+
+    def record_force_launch(self, parent) -> None:
+        """Decrement inventory for scripted launches that bypass try_launch validation."""
+        parent_uid = parent.uid
+        remaining = self._remaining_missiles.get(parent_uid, 0)
+        if remaining <= 0:
+            return
+        new_remaining = remaining - 1
+        self._remaining_missiles[parent_uid] = new_remaining
+        parent.num_left_missiles = new_remaining
 
     def get_missile_config(self, model: str = "PN"):
         return self.system_configs.get_missile(model)
@@ -133,7 +145,18 @@ class WeaponSystem:
         except Exception as exc:
             return _fail("LAUNCH_EXCEPTION", f"Launch exception: {exc}")
 
-        self._remaining_missiles[parent_uid] = remaining - 1
+        if bool(getattr(combat, "missile_guaranteed_hit", False)):
+            enable = getattr(missile, "enable_guaranteed_hit", None)
+            if callable(enable):
+                enable(
+                    close_speed_mps=320.0,
+                    kill_radius_m=max(float(getattr(missile, "_Rc", 300.0)), 500.0),
+                    min_flight_s=2.0,
+                )
+
+        new_remaining = remaining - 1
+        self._remaining_missiles[parent_uid] = new_remaining
+        parent.num_left_missiles = new_remaining
         self._last_shoot_step[parent_uid] = current_step
         result = LaunchResult.ok(missile)
         self.last_launch_result = result
@@ -161,28 +184,75 @@ class WeaponSystem:
                         parent_uid=sim.parent_aircraft.uid,
                         model=config.model,
                     )
+                    # Coordinated pipeline may launch + HIT in the same step;
+                    # first observation must still emit the terminal event.
+                    if sim.is_success:
+                        self._emit_missile_hit(event_bus, ctx, sim, uid)
+                    elif sim.is_done:
+                        event_bus.emit(
+                            SimEventType.MISSILE_MISS,
+                            step=ctx.step_index,
+                            missile_uid=uid,
+                            parent_uid=sim.parent_aircraft.uid,
+                            target_uid=sim.target_aircraft.uid if sim.target_aircraft is not None else None,
+                        )
             elif prev_status != current_status:
                 if sim.is_success:
-                    event_bus.emit(
-                        SimEventType.MISSILE_HIT,
-                        step=ctx.step_index,
-                        missile_uid=uid,
-                        parent_uid=sim.parent_aircraft.uid,
-                        target_uid=sim.target_aircraft.uid,
-                    )
+                    self._emit_missile_hit(event_bus, ctx, sim, uid)
                 elif sim.is_done:
                     event_bus.emit(
                         SimEventType.MISSILE_MISS,
                         step=ctx.step_index,
                         missile_uid=uid,
                         parent_uid=sim.parent_aircraft.uid,
-                        target_uid=sim.target_aircraft.uid,
+                        target_uid=sim.target_aircraft.uid if sim.target_aircraft is not None else None,
                     )
             self._missile_status[uid] = current_status
+
+        # Drop terminal missiles after a short linger so snapshots stay bounded.
+        to_remove: list[str] = []
+        for uid, sim in list(env._tempsims.items()):
+            if not isinstance(sim, MissileSimulator) or not sim.is_done:
+                continue
+            linger = int(getattr(sim, "_left_t", 0) or 0)
+            if linger > 0:
+                sim._left_t = linger - 1
+                continue
+            to_remove.append(uid)
+        for uid in to_remove:
+            env._tempsims.pop(uid, None)
+            self._missile_status.pop(uid, None)
 
         stale = set(self._missile_status.keys()) - set(env._tempsims.keys())
         for uid in stale:
             del self._missile_status[uid]
+
+    @staticmethod
+    def _emit_missile_hit(event_bus, ctx, sim: MissileSimulator, uid: str) -> None:
+        hit_geo = getattr(sim, "_hit_geodetic", None)
+        if not hit_geo:
+            try:
+                hit_geo = [float(v) for v in sim.get_geodetic()]
+            except Exception:
+                hit_geo = None
+        payload = {
+            "step": ctx.step_index,
+            "missile_uid": uid,
+            "parent_uid": sim.parent_aircraft.uid,
+            "target_uid": sim.target_aircraft.uid if sim.target_aircraft is not None else None,
+        }
+        if isinstance(hit_geo, (list, tuple)) and len(hit_geo) >= 2:
+            payload["lon"] = float(hit_geo[0])
+            payload["lat"] = float(hit_geo[1])
+            payload["alt"] = float(hit_geo[2] if len(hit_geo) > 2 else 0.0)
+            payload["geo_position"] = {
+                "lon": payload["lon"],
+                "lat": payload["lat"],
+                "alt": payload["alt"],
+            }
+        from ...core.event_bus import SimEventType
+
+        event_bus.emit(SimEventType.MISSILE_HIT, **payload)
 
     @staticmethod
     def _is_friendly_target(parent, target) -> bool:

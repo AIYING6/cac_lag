@@ -1,14 +1,37 @@
 """Apply command-decision outputs to agent tasks and optional auto-launch (CAC-style)."""
 
+import logging
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
 from ...system_configs.scenario_loader import SystemConfigBundle
-from ..command.decision_types import CommandType, EngagementRule
+from ..missile_inventory import get_remaining_missiles
+from .decision_types import CommandType, EngagementRule
 from ..formation import FormationRole
 from .engagement import get_agent_engagement_rule, set_agent_engagement_rule
 from .task_assignment import AssignedTask, reset_agent_coordination_state
+
+
+logger = logging.getLogger(__name__)
+
+
+def _search_mission_blocks_strike(env) -> bool:
+    if not getattr(env, "IS_SEARCH_ENV", False):
+        return False
+    combat = env.system_configs.get_combat()
+    preset = str(getattr(combat, "cluster_preset", "") or "").strip().lower()
+    return preset != "track_strike"
+
+
+_STRIKE_COMMANDS = frozenset(
+    {
+        CommandType.ATTACK.name,
+        CommandType.INTERCEPT.name,
+        CommandType.BREAK.name,
+        CommandType.EVADE.name,
+    }
+)
 
 
 class CommandExecutor:
@@ -61,14 +84,80 @@ class CommandExecutor:
         if getattr(combat, "enable_action_blender", False) and getattr(combat, "enable_formation_system", False):
             self._refresh_formation_waypoints(env)
 
+        self._apply_cluster_rtb_if_active(env, ctx)
+
         ctx.info["task_assignment"] = self._build_assignment_snapshot(env)
 
+    def _apply_cluster_rtb_if_active(self, env, ctx) -> None:
+        phase = str(getattr(env, "_cluster_phase", "") or "").lower()
+        if phase not in ("rtb", "complete"):
+            cluster = ctx.info.get("cluster") or {}
+            if str(cluster.get("phase", "")).lower() not in ("rtb", "complete"):
+                return
+        from clustercontrol.mission_lifecycle import (
+            agent_rtb_home_reached,
+            agent_rtb_sticky_capture,
+            mark_agent_rtb_home,
+            rtb_arrived_uids_from_env,
+            rtb_waypoint_for_agent,
+        )
+
+        coord = getattr(env, "_cluster_coordinator", None)
+        dep_pts = getattr(coord, "_departure_points", None) if coord is not None else None
+        sticky = rtb_arrived_uids_from_env(env)
+        for uid in getattr(env, "ego_ids", []) or []:
+            agent = env.agents.get(uid)
+            if agent is None or not agent.is_alive:
+                continue
+            agent.assigned_target = None
+            agent.assigned_target_id = None
+            agent.command_tracking_mode = "direct"
+            if dep_pts and (
+                str(uid) in sticky
+                or agent_rtb_home_reached(agent)
+                or agent_rtb_sticky_capture(env, dep_pts, agent)
+            ):
+                mark_agent_rtb_home(agent, dep_pts)
+                sticky.add(str(uid))
+                self._remember_rtb_arrival(env, uid)
+                agent.assigned_task = None
+                agent.mission_waypoint = None
+                continue
+            agent.assigned_task = AssignedTask.RTB
+            agent.mission_waypoint = rtb_waypoint_for_agent(agent, dep_pts, env=env)
+
+    @staticmethod
+    def _remember_rtb_arrival(env, uid) -> None:
+        """Mirror sticky arrival into search / track-strike orchestrators when present."""
+        coord = getattr(env, "_cluster_coordinator", None)
+        if coord is None:
+            return
+        for attr in ("_search", "_track_strike"):
+            orch = getattr(coord, attr, None)
+            arrived = getattr(orch, "_rtb_arrived", None) if orch is not None else None
+            if isinstance(arrived, set):
+                arrived.add(str(uid))
+
+    @staticmethod
+    def _is_cluster_avoidance(env) -> bool:
+        preset = str(getattr(getattr(env, "config", None), "cluster_preset", "") or "").lower()
+        return preset == "cluster_avoidance"
+
     def _refresh_formation_waypoints(self, env) -> None:
+        if str(getattr(env, "_cluster_phase", "")).lower() in ("rtb", "complete"):
+            return
+        # Avoidance: every jet rails the patrol polyline — formation slots cut corners.
+        if self._is_cluster_avoidance(env):
+            return
         for agent in env.agents.values():
             if not agent.is_alive:
                 continue
+            if getattr(agent, "assigned_task", AssignedTask.FREE) == AssignedTask.RTB:
+                continue
             role = getattr(agent, "formation_role", FormationRole.FREE)
             if role != FormationRole.WINGMAN or getattr(agent, "formation", None) is None:
+                continue
+            if self._formation_skips_slot_keep(agent):
                 continue
             if agent.assigned_task in (AssignedTask.FREE, AssignedTask.PATROL, AssignedTask.FORMATION):
                 agent.assigned_task = AssignedTask.FORMATION
@@ -83,6 +172,12 @@ class CommandExecutor:
         env,
         ctx,
     ) -> None:
+        if _search_mission_blocks_strike(env):
+            pending = [
+                command
+                for command in pending
+                if str(command.get("cmd_type", "")).upper() not in _STRIKE_COMMANDS
+            ]
         ordered = sorted(pending, key=lambda command: int(command.get("priority", 0)))
         for command in ordered:
             cmd_type = str(command.get("cmd_type", "")).upper()
@@ -97,10 +192,15 @@ class CommandExecutor:
                 agent.assigned_target_id = target_id
                 agent.assigned_target = target
                 if target is not None:
-                    agent.mission_waypoint = target.get_position().copy()
+                    from .tracking_modes import compute_lead_pursuit_waypoint
+
+                    agent.mission_waypoint = compute_lead_pursuit_waypoint(agent, target)
                 if cmd_type == CommandType.INTERCEPT.name:
                     set_agent_engagement_rule(agent, EngagementRule.WEAPONS_TIGHT)
             elif cmd_type == CommandType.FORMATION.name:
+                if self._is_cluster_avoidance(env) or self._formation_skips_slot_keep(agent):
+                    agent.assigned_task = AssignedTask.PATROL
+                    continue
                 formation = getattr(agent, "formation", None)
                 payload = command.get("payload") or {}
                 formation_type = payload.get("formation_type")
@@ -112,10 +212,12 @@ class CommandExecutor:
                 if waypoint is not None:
                     agent.mission_waypoint = waypoint
             elif cmd_type == CommandType.REJOIN.name:
+                if self._is_cluster_avoidance(env) or self._formation_skips_slot_keep(agent):
+                    continue
                 self._assign_return_to_formation(agent)
             elif cmd_type == CommandType.RTB.name:
                 agent.assigned_task = AssignedTask.RTB
-                agent.mission_waypoint = self._rtb_waypoint(agent)
+                agent.mission_waypoint = self._rtb_waypoint(agent, env)
                 set_agent_engagement_rule(agent, EngagementRule.WEAPONS_HOLD)
             elif cmd_type in (CommandType.BREAK.name, CommandType.EVADE.name):
                 agent.assigned_task = AssignedTask.EVADE
@@ -134,6 +236,10 @@ class CommandExecutor:
         for agent in env.agents.values():
             if not agent.is_alive:
                 continue
+            if _search_mission_blocks_strike(env) and agent.assigned_task == AssignedTask.ATTACK:
+                agent.assigned_task = AssignedTask.PATROL
+                agent.assigned_target = None
+                agent.assigned_target_id = None
             role = getattr(agent, "formation_role", FormationRole.FREE)
             if role.is_leader and not bool(getattr(combat, "command_execute_for_leader", False)):
                 if agent.assigned_task == AssignedTask.ATTACK:
@@ -154,20 +260,61 @@ class CommandExecutor:
                     agent.assigned_target = None
                     agent.assigned_target_id = None
                     continue
-                agent.mission_waypoint = target.get_position().copy()
-                self._try_auto_launch(env, agent, target, ctx.step_index)
+                from .tracking_modes import (
+                    active_outbound_missile,
+                    compute_lead_pursuit_waypoint,
+                    compute_post_launch_breakaway_waypoint,
+                )
+
+                outbound = active_outbound_missile(agent, target)
+                if outbound is not None:
+                    # Missile already owns terminal PN — aircraft holds altitude & clears.
+                    agent.command_tracking_mode = "preset_route"
+                    agent.mission_waypoint = compute_post_launch_breakaway_waypoint(agent, target)
+                else:
+                    agent.command_tracking_mode = "proportional_nav"
+                    agent.mission_waypoint = compute_lead_pursuit_waypoint(agent, target)
+                    self._try_auto_launch(env, agent, target, ctx.step_index)
+                    if active_outbound_missile(agent, target) is not None:
+                        agent.command_tracking_mode = "preset_route"
+                        agent.mission_waypoint = compute_post_launch_breakaway_waypoint(agent, target)
+            elif agent.assigned_task == AssignedTask.TRACK:
+                target = agent.assigned_target
+                if target is None and agent.assigned_target_id:
+                    target = self._resolve_target(env, agent.assigned_target_id)
+                    agent.assigned_target = target
+                if target is None or not target.is_alive:
+                    agent.assigned_task = AssignedTask.FORMATION
+                    agent.assigned_target = None
+                    agent.assigned_target_id = None
+                    continue
+                from .tracking_modes import compute_lead_pursuit_waypoint
+
+                agent.mission_waypoint = compute_lead_pursuit_waypoint(agent, target)
             elif agent.assigned_task == AssignedTask.FORMATION:
-                waypoint = self._formation_waypoint(agent)
-                if waypoint is not None:
-                    agent.mission_waypoint = waypoint
+                if self._is_cluster_avoidance(env) or self._formation_skips_slot_keep(agent):
+                    agent.assigned_task = AssignedTask.PATROL
+                else:
+                    waypoint = self._formation_waypoint(agent)
+                    if waypoint is not None:
+                        agent.mission_waypoint = waypoint
             elif agent.assigned_task == AssignedTask.RTB:
-                agent.mission_waypoint = self._rtb_waypoint(agent)
+                agent.mission_waypoint = self._rtb_waypoint(agent, env)
+            elif agent.assigned_task == AssignedTask.PATROL:
+                if agent.mission_waypoint is None:
+                    route = getattr(env.config, "patrol_routes", None) or {}
+                    fid = getattr(agent, "formation_id", None)
+                    points = route.get(agent.uid) or (route.get(fid) if fid else None)
+                    if points:
+                        agent.mission_waypoint = np.asarray(points[0], dtype=float)
             elif agent.assigned_task == AssignedTask.EVADE:
                 agent.mission_waypoint = self._evade_waypoint(agent, env, ctx)
 
     def _return_wingmen_to_formation(self, env, ctx) -> None:
         combat = self.system_configs.get_combat()
         if not getattr(combat, "enable_formation_system", False):
+            return
+        if self._is_cluster_avoidance(env):
             return
         min_evade_s = float(getattr(combat, "formation_return_evade_min_s", 2.0))
         dt = float(env.time_interval)
@@ -178,8 +325,18 @@ class CommandExecutor:
                 continue
             if getattr(agent, "formation", None) is None:
                 continue
+            if self._formation_skips_slot_keep(agent):
+                continue
             task = getattr(agent, "assigned_task", AssignedTask.FREE)
             if task == AssignedTask.ATTACK:
+                target = agent.assigned_target
+                if target is None and agent.assigned_target_id:
+                    target = self._resolve_target(env, agent.assigned_target_id)
+                    agent.assigned_target = target
+                if target is None or not target.is_alive:
+                    self._assign_return_to_formation(agent)
+                continue
+            if task == AssignedTask.TRACK:
                 target = agent.assigned_target
                 if target is None and agent.assigned_target_id:
                     target = self._resolve_target(env, agent.assigned_target_id)
@@ -198,6 +355,15 @@ class CommandExecutor:
                     self._assign_return_to_formation(agent)
 
     @staticmethod
+    def _formation_skips_slot_keep(agent) -> bool:
+        """Mixed fixed+rotary formations patrol independently — no slot rejoin."""
+        try:
+            from clustercontrol.search_patrol import formation_is_mixed_airframe
+        except ImportError:
+            return False
+        return formation_is_mixed_airframe(getattr(agent, "formation", None))
+
+    @staticmethod
     def _assign_return_to_formation(agent) -> None:
         agent.assigned_task = AssignedTask.FORMATION
         agent.assigned_target = None
@@ -207,15 +373,28 @@ class CommandExecutor:
         if formation is not None and hasattr(formation, "get_wingman_desired_world_position"):
             try:
                 agent.mission_waypoint = formation.get_wingman_desired_world_position(agent)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Failed to assign formation waypoint for %s: %s",
+                    getattr(agent, "uid", "?"),
+                    exc,
+                )
 
     def _try_auto_launch(self, env, agent, target, step_index: int) -> None:
-        if getattr(agent, "num_missiles", 0) <= 0:
+        if get_remaining_missiles(env, agent.uid, agent) <= 0:
             return
         uid = f"M{step_index:04d}{self._next_missile_index:03d}"
         self._next_missile_index += 1
-        result = env.try_launch_missile(agent, target, uid)
+        combat = self.system_configs.get_combat()
+        guaranteed = bool(getattr(combat, "missile_guaranteed_hit", False))
+        result = env.try_launch_missile(
+            agent,
+            target,
+            uid,
+            check_distance=not guaranteed,
+            check_angle=not guaranteed,
+            check_cooldown=True,
+        )
         launches = getattr(agent, "_auto_launch_log", [])
         launches.append(
             {
@@ -251,9 +430,12 @@ class CommandExecutor:
         return None
 
     @staticmethod
-    def _rtb_waypoint(agent) -> np.ndarray:
-        pos = agent.get_position()
-        return np.array([0.0, 0.0, pos[2]], dtype=float)
+    def _rtb_waypoint(agent, env=None) -> np.ndarray:
+        from clustercontrol.mission_lifecycle import rtb_waypoint_for_agent
+
+        coord = getattr(env, "_cluster_coordinator", None) if env is not None else None
+        dep_pts = getattr(coord, "_departure_points", None) if coord is not None else None
+        return rtb_waypoint_for_agent(agent, dep_pts, env=env)
 
     @staticmethod
     def _evade_waypoint(agent, env, ctx) -> np.ndarray:

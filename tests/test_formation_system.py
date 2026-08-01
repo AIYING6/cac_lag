@@ -143,6 +143,11 @@ class TestFormationManagerUnit:
 
 class TestFormationUnit:
 
+    def test_normalized_name(self):
+        assert FormationType.normalized_name("wedge") == "wedge"
+        assert FormationType.normalized_name("WEDGE") == "wedge"
+        assert FormationType.normalized_name(FormationType.ECHELON) == "echelon"
+
     def test_wedge_and_abreast_slots_differ(self):
         leader = _MockAircraft("A0100")
         formation = Formation(

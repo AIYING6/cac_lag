@@ -124,3 +124,49 @@ class TestSystemConfigBundle:
         )
         assert cfg.aircraft_type == "fixed_wing"
         assert cfg.jsbsim_model == "ah1s"
+
+    def test_resolve_manned_fighter_models(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        f16 = resolve_aircraft_config("A0100", {"model": "f16"})
+        f15 = resolve_aircraft_config("A0200", {"model": "f15"})
+        assert f16.aircraft_role == "manned_fighter"
+        assert f16.jsbsim_model == "f16"
+        assert f15.aircraft_role == "manned_fighter"
+        assert f15.jsbsim_model == "f15"
+        assert f15.max_speed == 580.0
+
+    def test_resolve_uav_fixed_wing_models(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        c172 = resolve_aircraft_config("A0100", {"model": "c172p"})
+        cub = resolve_aircraft_config("A0200", {"model": "J3Cub"})
+        assert c172.aircraft_role == "uav_fixed_wing"
+        assert c172.jsbsim_model == "c172p"
+        assert c172.max_speed == 65.0
+        assert cub.aircraft_role == "uav_fixed_wing"
+        assert cub.jsbsim_model == "J3Cub"
+        assert cub.max_speed == 35.0
+
+    def test_resolve_uav_rotary_wing_role(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        cfg = resolve_aircraft_config("A0100", {"aircraft_role": "uav_rotary_wing"})
+        assert cfg.aircraft_role == "uav_rotary_wing"
+        assert cfg.jsbsim_model == "ah1s"
+        assert cfg.aircraft_type == "rotary_wing"
+
+    def test_resolve_role_default_jsbsim(self):
+        from envs.JSBSim.system_configs.aircraft_config import resolve_aircraft_config
+
+        cfg = resolve_aircraft_config("A0100", {"aircraft_role": "uav_fixed_wing"})
+        assert cfg.jsbsim_model == "c172p"
+
+    def test_list_aircraft_models(self):
+        from envs.JSBSim.system_configs.aircraft_config import list_aircraft_models
+
+        models = list_aircraft_models()
+        assert set(models) == {"f16", "f15", "c172p", "J3Cub", "ah1s"}
+        assert models["f16"]["aircraft_role"] == "manned_fighter"
+        assert models["c172p"]["aircraft_role"] == "uav_fixed_wing"
+        assert models["ah1s"]["aircraft_role"] == "uav_rotary_wing"

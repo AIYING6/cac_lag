@@ -12,6 +12,13 @@ class SituationPictureBuilder:
     """Build unified_picture and backward-compatible situation summaries."""
 
     THREAT_LEVELS = ("none", "low", "medium", "high", "critical")
+    THREAT_SCORES = {
+        "none": 0.0,
+        "low": 0.2,
+        "medium": 0.4,
+        "high": 0.7,
+        "critical": 1.0,
+    }
 
     def build(
         self,
@@ -70,6 +77,7 @@ class SituationPictureBuilder:
             "nearest_enemy_range_m": nearest_range,
             "attack_window_open": attack_window_open,
             "threat_level": threat_level,
+            "threat_score": self.THREAT_SCORES.get(threat_level, 0.0),
         }
 
         unified = {

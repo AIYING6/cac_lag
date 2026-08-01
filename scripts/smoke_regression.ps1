@@ -36,6 +36,7 @@ switch ($Tier) {
             "tests/test_scheduler.py",
             "tests/test_system_configs.py",
             "tests/test_weapon_system.py",
+            "tests/test_defect_fixes.py",
             "tests/test_subsystems_integration.py",
             "tests/test_assessment_integration.py",
             "tests/test_benchmark_metrics.py",

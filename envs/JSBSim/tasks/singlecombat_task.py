@@ -311,6 +311,47 @@ class StraightFlyAgent:
         pass
 
 
+class RuleManeuverAgent:
+    """Rule-based blue maneuver for search — no torch baseline."""
+
+    def __init__(self) -> None:
+        self.turn_interval = 30
+        self.target_heading_list = [np.pi]
+        self.target_altitude_list = [6096.0]
+        self.target_velocity_list = [243.0]
+        self.step = 0
+        self.init_heading = None
+
+    def reset(self) -> None:
+        self.step = 0
+        self.init_heading = None
+
+    def get_action(self, sim: AircraftSimulator):
+        delta_heading, delta_altitude, delta_velocity = self._delta(sim)
+        norm_act = np.zeros(4)
+        norm_act[0] = float(np.clip(delta_heading / np.pi, -1.0, 1.0))
+        norm_act[1] = float(np.clip(delta_altitude / 5000.0, -1.0, 1.0))
+        norm_act[2] = 0.0
+        norm_act[3] = float(np.clip(0.55 + delta_velocity / 340.0 * 0.15, 0.4, 0.9))
+        self.step += 1
+        return norm_act
+
+    def _delta(self, sim: AircraftSimulator):
+        cur_heading = sim.get_property_value(c.attitude_heading_true_rad)
+        if self.init_heading is None:
+            self.init_heading = cur_heading
+        step_list = np.arange(1, len(self.target_heading_list) + 1) * self.turn_interval / 0.2
+        idx = 0
+        for i, interval in enumerate(step_list):
+            if self.step <= interval:
+                idx = i
+                break
+        delta_heading = self.init_heading + self.target_heading_list[idx] - cur_heading
+        delta_altitude = self.target_altitude_list[idx] - sim.get_property_value(c.position_h_sl_m)
+        delta_velocity = self.target_velocity_list[idx] - sim.get_property_value(c.velocities_u_mps)
+        return delta_heading, delta_altitude, delta_velocity
+
+
 class BaselineAgent:
     def __init__(self) -> None:
         import torch
@@ -375,29 +416,48 @@ class BaselineAgent:
         return self.normalize_action(action)
 
 
+def _pursue_delta_value(sim: AircraftSimulator, target: AircraftSimulator) -> np.ndarray:
+    ego_x, ego_y, ego_z = sim.get_position()
+    ego_vx, ego_vy, _ego_vz = sim.get_velocity()
+    enm_x, enm_y, enm_z = target.get_position()
+    delta_altitude = enm_z - ego_z
+    ego_v = np.linalg.norm([ego_vx, ego_vy])
+    delta_x, delta_y = enm_x - ego_x, enm_y - ego_y
+    R = np.linalg.norm([delta_x, delta_y])
+    proj_dist = delta_x * ego_vx + delta_y * ego_vy
+    ego_AO = np.arccos(np.clip(proj_dist / (R * ego_v + 1e-8), -1, 1))
+    side_flag = np.sign(np.cross([ego_vx, ego_vy], [delta_x, delta_y]))
+    delta_heading = ego_AO * side_flag
+    delta_velocity = target.get_property_value(c.velocities_u_mps) - sim.get_property_value(c.velocities_u_mps)
+    return np.array([delta_altitude, delta_heading, delta_velocity])
+
+
+def _nearest_alive_enemy(sim: AircraftSimulator):
+    alive = [enemy for enemy in sim.enemies if getattr(enemy, "is_alive", True)]
+    if not alive:
+        return sim.enemies[0] if sim.enemies else None
+    ego_pos = sim.get_position()
+    return min(alive, key=lambda enemy: float(np.linalg.norm(enemy.get_position() - ego_pos)))
+
+
 class PursueAgent(BaselineAgent):
     def __init__(self) -> None:
         super().__init__()
 
     def set_delta_value(self, sim: AircraftSimulator):
-        # NOTE: only adapt for 1v1
-        ego_x, ego_y, ego_z = sim.get_position()
-        ego_vx, ego_vy, ego_vz = sim.get_velocity()
-        enm_x, enm_y, enm_z = sim.enemies[0].get_position()
-        # delta altitude
-        delta_altitude = enm_z - ego_z
-        # delta heading
-        ego_v = np.linalg.norm([ego_vx, ego_vy])
-        delta_x, delta_y = enm_x - ego_x, enm_y - ego_y
-        R = np.linalg.norm([delta_x, delta_y])
-        proj_dist = delta_x * ego_vx + delta_y * ego_vy
-        ego_AO = np.arccos(np.clip(proj_dist / (R * ego_v + 1e-8), -1, 1))
-        side_flag = np.sign(np.cross([ego_vx, ego_vy], [delta_x, delta_y]))
-        delta_heading = ego_AO * side_flag
-        # delta velocity
-        delta_velocity = sim.enemies[0].get_property_value(c.velocities_u_mps) - \
-                         sim.get_property_value(c.velocities_u_mps)
-        return np.array([delta_altitude, delta_heading, delta_velocity])
+        if not sim.enemies:
+            return np.zeros(3)
+        return _pursue_delta_value(sim, sim.enemies[0])
+
+
+class NearestPursueAgent(PursueAgent):
+    """Pursue the closest alive enemy (multi-agent / N v M)."""
+
+    def set_delta_value(self, sim: AircraftSimulator):
+        target = _nearest_alive_enemy(sim)
+        if target is None:
+            return np.zeros(3)
+        return _pursue_delta_value(sim, target)
 
 
 class ManeuverAgent(BaselineAgent):

@@ -57,27 +57,70 @@ class AssessmentCoordinator:
         for uid, agent in env.agents.items():
             if not getattr(agent, "is_alive", True):
                 continue
-            enemies = [enemy for enemy in agent.enemies if getattr(enemy, "is_alive", True)]
-            incoming = self._incoming_missiles(env, agent)
-            summary = self._threat.summarize_agent_threats(agent, enemies, incoming)
 
             entry = dict(situation_root.get(uid, {}))
+            known_aircraft = set(entry.get("known_enemy_aircraft") or [])
+            known_missiles = set(entry.get("known_hostile_missiles") or [])
+
+            enemies = [
+                enemy
+                for enemy in agent.enemies
+                if getattr(enemy, "is_alive", True) and enemy.uid in known_aircraft
+            ]
+            incoming = [
+                missile
+                for missile in self._incoming_missiles(env, agent)
+                if getattr(missile, "uid", "") in known_missiles
+            ]
+
+            summary = self._threat.summarize_agent_threats(agent, enemies, incoming)
+
             entry["step"] = ctx.step_index
             entry.update(summary)
-            if "known_enemy_aircraft" not in entry:
-                entry["known_enemy_aircraft"] = [enemy.uid for enemy in enemies]
-            if "known_hostile_missiles" not in entry:
-                entry["known_hostile_missiles"] = [
-                    getattr(missile, "uid", "missile") for missile in incoming
-                ]
+            entry["assessed_by_threat_system"] = True
+            entry["known_enemy_aircraft"] = sorted(known_aircraft)
+            entry["known_hostile_missiles"] = sorted(known_missiles)
             situation_root[uid] = entry
+            self._sync_unified_picture(ctx, uid, entry, summary)
+
+    @staticmethod
+    def _sync_unified_picture(ctx, uid: str, entry: dict, summary: dict) -> None:
+        unified_root = ctx.info.get("unified_picture")
+        if not isinstance(unified_root, dict) or uid not in unified_root:
+            return
+
+        unified = dict(unified_root[uid])
+        situation = dict(unified.get("situation") or {})
+        situation.update(entry)
+        unified["situation"] = situation
+
+        threat_summary = dict(unified.get("threat_summary") or {})
+        threat_summary.update(
+            {
+                "threat_level": summary.get("threat_level", threat_summary.get("threat_level", "none")),
+                "threat_score": summary.get("threat_score", threat_summary.get("threat_score", 0.0)),
+                "imminent_threat": summary.get("imminent_threat", threat_summary.get("imminent_threat", False)),
+                "attack_window_open": summary.get(
+                    "attack_window_open",
+                    threat_summary.get("attack_window_open", False),
+                ),
+            }
+        )
+        unified["threat_summary"] = threat_summary
+
+        if summary.get("nearest_enemy_uid") is not None:
+            unified["nearest_threat"] = {
+                "target_uid": summary.get("nearest_enemy_uid"),
+                "range_m": summary.get("nearest_enemy_range_m"),
+            }
+
+        unified_root[uid] = unified
 
     def _update_battlefield(self, env, ctx) -> None:
         teams = self._group_agents_by_team(env)
         if not teams:
             return
 
-        colors = list(teams.keys())
         battlefield_root: Dict[str, dict] = ctx.info.setdefault("battlefield", {})
         missiles = [
             sim

@@ -1,11 +1,24 @@
 import os
 from typing import Any, Dict, Iterable, Optional
 
-from .aircraft_config import AIRCRAFT_PRESETS, AircraftConfig, list_aircraft_presets, resolve_aircraft_config
+from .aircraft_config import AIRCRAFT_PRESETS, AircraftConfig, list_aircraft_models, list_aircraft_presets, resolve_aircraft_config
 from .combat_config import CombatConfig
 from .config_manager import ConfigManager
 from .missile_config import MISSILE_PRESETS, MissileConfig
-from .radar_config import RADAR_PRESETS, RadarConfig
+from .radar_config import RadarConfig
+
+
+def _register_radar_presets(manager: ConfigManager, *, reload_module: bool = False) -> None:
+    """Register radar presets; reload radar_config when the backend started before new models."""
+    import importlib
+
+    from . import radar_config as radar_mod
+
+    mod = importlib.reload(radar_mod) if reload_module else radar_mod
+    manager.register_config_class("radar", mod.RadarConfig)
+    for preset_model, preset in mod.RADAR_PRESETS.items():
+        if not manager.has("radar", preset_model):
+            manager.register("radar", preset_model, mod.RadarConfig(**preset))
 
 
 COMBAT_SCENARIO_KEYS = (
@@ -82,6 +95,17 @@ COMBAT_SCENARIO_KEYS = (
     "mission_guidance_altitude_gain",
     "mission_guidance_altitude_scale",
     "mission_guidance_throttle",
+    "mission_guidance_rotary_heading_gain",
+    "mission_guidance_rotary_altitude_gain",
+    "mission_guidance_rotary_altitude_scale",
+    "mission_guidance_rotary_throttle",
+    "enable_mission_guidance",
+    "mission_guidance_mode",
+    "mission_guidance_weight",
+    "mission_guidance_min_autonomy",
+    "use_low_altitude_termination",
+    "use_extreme_state_termination",
+    "use_overload_termination",
     "enable_fuel_termination",
     "fuel_threshold",
     "max_fuel_lbs",
@@ -126,13 +150,23 @@ COMBAT_SCENARIO_KEYS = (
     "effectiveness_report_interval",
     "effectiveness_track_sa",
     "enable_cluster_snapshot",
+    "enable_cluster_control",
+    "cluster_preset",
+    "cluster_decision_mode",
+    "flight_mode",
 )
 
 
 def _object_to_dict(config: Any) -> Dict[str, Any]:
     if isinstance(config, dict):
         return config
-    return {key: getattr(config, key) for key in dir(config) if not key.startswith("_")}
+    if hasattr(config, "to_dict") and callable(config.to_dict):
+        return config.to_dict()
+    return {
+        key: getattr(config, key)
+        for key in dir(config)
+        if not key.startswith("_") and not callable(getattr(config, key, None))
+    }
 
 
 def _pick_scenario_values(config: Any, keys: Iterable[str]) -> Dict[str, Any]:
@@ -172,8 +206,7 @@ class SystemConfigBundle:
         for model, preset in MISSILE_PRESETS.items():
             manager.register("missile", model, MissileConfig(**preset))
 
-        for model, preset in RADAR_PRESETS.items():
-            manager.register("radar", model, RadarConfig(**preset))
+        _register_radar_presets(manager)
 
         aircraft_configs = getattr(scenario_config, "aircraft_configs", {}) or {}
         for uid, aircraft_cfg in aircraft_configs.items():
@@ -206,9 +239,25 @@ class SystemConfigBundle:
         return config
 
     def get_radar(self, model: str = "GENERIC") -> RadarConfig:
-        config = self.manager.get("radar", model)
+        canonical = str(model or "GENERIC").strip().upper()
+        if canonical == "GENERIC":
+            pass
+        else:
+            registered = self.manager.get_all("radar")
+            for key in registered:
+                if str(key).upper() == canonical:
+                    canonical = str(key)
+                    break
+        config = self.manager.get("radar", canonical)
         if config is None:
-            raise KeyError(f"Radar config missing: {model}")
+            _register_radar_presets(self.manager)
+            config = self.manager.get("radar", canonical)
+        if config is None:
+            _register_radar_presets(self.manager, reload_module=True)
+            config = self.manager.get("radar", canonical)
+        if config is None:
+            available = sorted(self.manager.get_all("radar").keys())
+            raise KeyError(f"Radar config missing: {model} (registered: {available})")
         return config
 
     def get_aircraft(self, uid: str) -> AircraftConfig:
@@ -225,6 +274,9 @@ class SystemConfigBundle:
 
     def list_aircraft_presets(self) -> Dict[str, Dict[str, Any]]:
         return list_aircraft_presets()
+
+    def list_aircraft_models(self) -> Dict[str, Dict[str, Any]]:
+        return list_aircraft_models()
 
     def export_json(self) -> Dict[str, Any]:
         return self.manager.export_all()

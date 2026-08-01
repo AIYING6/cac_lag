@@ -2,8 +2,6 @@
 import sys
 import os
 import gymnasium as gym
-import wandb
-import socket
 import torch
 import random
 import numpy as np
@@ -119,6 +117,8 @@ def parse_args(args, parser):
 
 
 def main(args):
+    from utils.swanlab_utils import setup_run_dir, finish_swanlab
+
     parser = get_config()
     all_args = parse_args(args, parser)
 
@@ -140,35 +140,9 @@ def main(args):
         device = torch.device("cpu")
         torch.set_num_threads(all_args.n_training_threads)
 
-    # run dir
-    run_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/results") \
+    base_run_dir = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/results") \
         / all_args.env_name / all_args.scenario_name / all_args.algorithm_name / all_args.experiment_name
-    if not run_dir.exists():
-        os.makedirs(str(run_dir))
-
-    # wandb
-    if all_args.use_wandb:
-        run = wandb.init(config=all_args,
-                         project=all_args.env_name,
-                         # entity=all_args.wandb_name,
-                         notes=socket.gethostname(),
-                         name=f"{all_args.experiment_name}_seed{all_args.seed}",
-                         group=all_args.scenario_name,
-                         dir=str(run_dir),
-                         job_type="training",
-                         reinit=True)
-    else:
-        if not run_dir.exists():
-            curr_run = 'run1'
-        else:
-            exst_run_nums = [int(str(folder.name).split('run')[1]) for folder in run_dir.iterdir() if str(folder.name).startswith('run')]
-            if len(exst_run_nums) == 0:
-                curr_run = 'run1'
-            else:
-                curr_run = 'run%i' % (max(exst_run_nums) + 1)
-        run_dir = run_dir / curr_run
-        if not run_dir.exists():
-            os.makedirs(str(run_dir))
+    run_dir, _ = setup_run_dir(all_args, base_run_dir)
 
     setproctitle.setproctitle(str(all_args.algorithm_name) + "-" + str(all_args.env_name)
                               + "-" + str(all_args.experiment_name) + "@" + str(all_args.user_name))
@@ -192,13 +166,11 @@ def main(args):
     else:
         from runner.jsbsim_runner import JSBSimRunner as Runner
     runner = Runner(config)
-    runner.run()
-
-    # post process
-    envs.close()
-
-    if all_args.use_wandb:
-        run.finish()
+    try:
+        runner.run()
+    finally:
+        envs.close()
+        finish_swanlab(all_args)
 
 
 if __name__ == "__main__":

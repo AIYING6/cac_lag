@@ -1,22 +1,38 @@
 import time
+import logging
 import gymnasium
 from gymnasium.utils import seeding
 import numpy as np
 from typing import Dict, Any, Tuple, Optional
+from ..core.catalog import Catalog, Property
 from ..core.simulatior import AircraftSimulator, BaseSimulator
 from ..core.scheduler import SimulationScheduler
 from ..core.step_context import StepContext
 from ..system_configs import load_system_configs
-from ..system_configs.aircraft_config import list_aircraft_presets
+from ..system_configs.aircraft_config import list_aircraft_models, list_aircraft_presets
 from ..systems.weapon import LaunchResult, WeaponSystem
 from ..systems.perception import PerceptionCoordinator
 from ..systems.formation import FormationManager, FormationRole
 from ..systems.command import CommandCoordinator, reset_agent_coordination_state
+from ..systems.command.tracking_modes import agent_is_rotary_wing, enable_rotary_steady_flight
 from ..systems.path_planning import PathPlanningCoordinator
 from ..systems.assessment import AssessmentCoordinator
 from ..systems.effectiveness import CombatEffectivenessTracker
 from ..tasks.task_base import BaseTask
 from ..utils.utils import parse_config
+
+logger = logging.getLogger(__name__)
+
+# ah1s rotor lift — use Property directly so hot-reload does not depend on JsbsimCatalog enum members.
+_FCS_COLLECTIVE_CMD_NORM = Property(
+    "fcs/collective-cmd-norm", "rotor collective commanded position, normalised", 0.0, 1.0
+)
+_FCS_MANUAL_COLL_TRIM = Property(
+    "fcs/manual/collective-trim-cmd-norm", "manual collective trim offset", -1.0, 1.0
+)
+_FCS_MANUAL_PITCH_TRIM = Property(
+    "fcs/manual/pitch-trim-cmd-norm", "manual pitch trim offset", -1.0, 1.0
+)
 
 
 class BaseEnv(gymnasium.Env):
@@ -31,10 +47,16 @@ class BaseEnv(gymnasium.Env):
     """
     metadata = {"render.modes": ["human", "txt"]}
 
-    def __init__(self, config_name: str):
+    def __init__(self, config_name: str, session_overlay: Optional[Dict[str, Any]] = None):
         # basic args
         self.config_name = config_name
         self.config = parse_config(config_name)
+        if session_overlay:
+            from clustercontrol.overlay import apply_session_overlay
+
+            self._session_overlay_summary = apply_session_overlay(self.config, session_overlay)
+        else:
+            self._session_overlay_summary = {}
         self.max_steps = getattr(self.config, 'max_steps', 100)  # type: int
         self.sim_freq = getattr(self.config, 'sim_freq', 60)  # type: int
         self.agent_interaction_steps = getattr(self.config, 'agent_interaction_steps', 12)  # type: int
@@ -81,6 +103,21 @@ class BaseEnv(gymnasium.Env):
             if bool(getattr(combat, "enable_effectiveness_eval", False))
             else None
         )
+        self._cluster_coordinator = None
+
+    def _init_cluster_coordinator(self) -> None:
+        combat = self.system_configs.get_combat()
+        if not bool(getattr(combat, "enable_cluster_control", False)):
+            self._cluster_coordinator = None
+            return
+        try:
+            from clustercontrol.config import ClusterControlSettings
+            from clustercontrol.coordinator import ClusterCoordinator
+
+            settings = ClusterControlSettings.from_mapping(combat)
+            self._cluster_coordinator = ClusterCoordinator(settings)
+        except ImportError:
+            self._cluster_coordinator = None
 
     def uses_coordinated_pipeline(self) -> bool:
         combat = self.system_configs.get_combat()
@@ -90,10 +127,124 @@ class BaseEnv(gymnasium.Env):
             or getattr(combat, "enable_path_planning", False)
         )
 
+    def _rule_only_level_hold_action(self, agent) -> Optional[np.ndarray]:
+        """Hold spawn altitude for agents without an active mission waypoint (e.g. blue targets)."""
+        if not getattr(agent, "is_alive", True):
+            return None
+        hold_alt = getattr(agent, "_hold_alt_m", None)
+        if hold_alt is None:
+            hold_alt = float(agent.get_position()[2])
+            agent._hold_alt_m = hold_alt
+        delta_alt = float(hold_alt) - float(agent.get_position()[2])
+        throttle = float(np.clip(0.72 + delta_alt / 3000.0, 0.66, 0.82))
+        if agent_is_rotary_wing(agent):
+            delta_alt = float(hold_alt) - float(agent.get_position()[2])
+            return np.array([0.0, 0.0, 0.0, throttle], dtype=np.float32)
+        alt_cmd = float(np.clip(delta_alt / 800.0, -0.15, 0.15))
+        return np.array([0.0, alt_cmd, 0.0, throttle], dtype=np.float32)
+
+    def _rule_only_guidance_action(self, agent) -> Optional[np.ndarray]:
+        """Apply MissionGuidance for rule_only flight (F-03 §7 L2+L3)."""
+        if getattr(agent, "mission_waypoint", None) is None:
+            return None
+        guidance = self._command_coordinator._guidance.compute_guidance_action(agent)
+        if guidance is None:
+            return None
+        guidance = np.asarray(guidance, dtype=np.float32)
+        if not np.all(np.isfinite(guidance)):
+            return None
+        return guidance
+
+    def apply_rotary_collective(self, agent, action) -> None:
+        """ah1s: enable SFD cruise trim; keep pilot overlays tiny (envelope is post-physics)."""
+        if not agent_is_rotary_wing(agent):
+            return
+        enable_rotary_steady_flight(agent)
+        hold = getattr(agent, "_patrol_cruise_alt_m", None)
+        cur_alt = float(agent.get_position()[2])
+        vel = np.asarray(agent.get_velocity(), dtype=float)
+        vz = float(vel[2]) if vel.size >= 3 else 0.0
+        horiz_speed = float(np.linalg.norm(vel[:2])) if vel.size >= 2 else 0.0
+        pilot = 0.0
+        pitch_trim = 0.0
+        if hold is not None:
+            delta_alt = float(hold) - cur_alt
+            # Large collective deltas on top of SFD cause climb runaway or sink-phugoid.
+            pilot = float(np.clip(delta_alt / 4000.0 - vz / 150.0, -0.06, 0.08))
+        else:
+            throttle = float(np.clip(action[3], 0.4, 0.9))
+            pilot = float(np.clip((throttle - 0.4) / 0.5 - 0.35, -0.08, 0.10))
+        # Hard cut before Catalog saturates (alt max 26000, |v| max 700 → speed≈1212).
+        if cur_alt > 2000.0 or horiz_speed > 110.0 or vz > 22.0:
+            pilot = -0.12
+            pitch_trim = 0.08
+        if cur_alt > 3200.0 or horiz_speed > 150.0:
+            pilot = -0.15
+            pitch_trim = 0.12
+        agent.set_property_value(_FCS_COLLECTIVE_CMD_NORM, pilot)
+        agent.set_property_value(_FCS_MANUAL_COLL_TRIM, 0.0)
+        agent.set_property_value(_FCS_MANUAL_PITCH_TRIM, pitch_trim)
+        agent.set_property_value(Catalog.fcs_throttle_cmd_norm, 0.88)
+
     def blend_agent_action(self, agent, rl_action):
+        combat = self.system_configs.get_combat()
+        flight_mode = str(getattr(combat, "flight_mode", "rule_only")).lower()
+        phase = str(getattr(self, "_cluster_phase", "")).lower()
+        if (
+            phase in ("rtb", "complete")
+            and agent.uid in getattr(self, "ego_ids", [])
+            and getattr(agent, "is_alive", True)
+        ):
+            from envs.JSBSim.systems.command.task_assignment import AssignedTask
+            from clustercontrol.mission_lifecycle import (
+                agent_rtb_home_reached,
+                agent_rtb_sticky_capture,
+                mark_agent_rtb_home,
+                rtb_arrived_uids_from_env,
+                rtb_waypoint_for_agent,
+            )
+
+            coord = getattr(self, "_cluster_coordinator", None)
+            dep_pts = getattr(coord, "_departure_points", None) if coord is not None else None
+            home = agent_rtb_home_reached(agent) or str(agent.uid) in rtb_arrived_uids_from_env(self)
+            if not home and dep_pts and agent_rtb_sticky_capture(self, dep_pts, agent):
+                mark_agent_rtb_home(agent, dep_pts)
+                home = True
+            if home:
+                apply = getattr(agent, "_apply_parked_state", None)
+                if callable(apply):
+                    apply()
+                return np.zeros(4, dtype=np.float32)
+            agent.assigned_task = AssignedTask.RTB
+            agent.mission_waypoint = rtb_waypoint_for_agent(agent, dep_pts, env=self)
+
+        if flight_mode == "rule_only" and getattr(agent, "is_alive", True):
+            if phase == "complete":
+                if getattr(agent, "_rtb_parked", False) or agent.uid in getattr(self, "ego_ids", []):
+                    from clustercontrol.mission_lifecycle import agent_rtb_home_reached
+
+                    if agent_rtb_home_reached(agent) or getattr(agent, "_rtb_parked", False):
+                        apply = getattr(agent, "_apply_parked_state", None)
+                        if callable(apply):
+                            apply()
+                        return np.zeros(4, dtype=np.float32)
+                guidance = self._rule_only_guidance_action(agent)
+                if guidance is not None:
+                    return guidance
+                hold = self._rule_only_level_hold_action(agent)
+                if hold is not None:
+                    return hold
+            guidance = self._rule_only_guidance_action(agent)
+            if guidance is not None:
+                return guidance
+            hold = self._rule_only_level_hold_action(agent)
+            if hold is not None:
+                return hold
+
         return self._command_coordinator.blend_agent_action(agent, rl_action)
 
     def _on_episode_reset(self):
+        self._nan_pack_warned = False
         if hasattr(self, "_scheduler"):
             self._scheduler.reset(self)
         if hasattr(self, "_weapon_system"):
@@ -110,6 +261,9 @@ class BaseEnv(gymnasium.Env):
             self._assessment_coordinator.reset(self)
         if self._effectiveness_tracker is not None:
             self._effectiveness_tracker.reset(self)
+        self._init_cluster_coordinator()
+        if self._cluster_coordinator is not None:
+            self._cluster_coordinator.reset(self)
         combat = self.system_configs.get_combat()
         for sim in getattr(self, "_jsbsims", {}).values():
             reset_agent_coordination_state(sim, combat)
@@ -122,19 +276,24 @@ class BaseEnv(gymnasium.Env):
         for uid in self._jsbsims.keys():
             cfg = self.system_configs.get_aircraft(uid)
             agents[uid] = {
+                "aircraft_role": getattr(cfg, "aircraft_role", "manned_fighter"),
                 "aircraft_type": cfg.aircraft_type,
                 "jsbsim_model": cfg.jsbsim_model,
+                "model": cfg.jsbsim_model,
                 "name": cfg.name,
                 "hover_capable": bool(cfg.hover_capable),
                 "max_speed": float(cfg.max_speed),
                 "max_altitude": float(cfg.max_altitude),
             }
         types_in_scenario = sorted({entry["aircraft_type"] for entry in agents.values()})
+        roles_in_scenario = sorted({entry["aircraft_role"] for entry in agents.values()})
         return {
             "schema_version": 1,
             "presets": list_aircraft_presets(),
+            "models": list_aircraft_models(),
             "agents": agents,
             "types_in_scenario": types_in_scenario,
+            "roles_in_scenario": roles_in_scenario,
         }
 
     def _init_fuel_tracking(self) -> None:
@@ -215,6 +374,7 @@ class BaseEnv(gymnasium.Env):
     def launch_missile(self, parent: AircraftSimulator, target: AircraftSimulator, uid: str) -> BaseSimulator:
         """Force launch without validation (tests / scripted scenarios)."""
         missile = self._weapon_system.create_missile(parent, target, uid)
+        self._weapon_system.record_force_launch(parent)
         self.add_temp_simulator(missile)
         return missile
 
@@ -304,9 +464,24 @@ class BaseEnv(gymnasium.Env):
         return info
 
     def _apply_effectiveness_tracking(self, ctx: StepContext, dones: Dict[str, Any], info: Dict[str, Any]) -> Dict[str, Any]:
+        # Always drain the bus so it cannot grow forever; export only weapon/UI events
+        # into step_events (effectiveness eval remains optional).
+        events = self._scheduler.event_bus.drain()
+        exportable = {
+            "missile_launched",
+            "missile_hit",
+            "missile_miss",
+            "aircraft_destroyed",
+            "aircraft_damaged",
+        }
+        ui_events = [
+            event for event in events
+            if isinstance(event, dict) and str(event.get("type") or "") in exportable
+        ]
+        if ui_events:
+            info["step_events"] = ui_events
         if self._effectiveness_tracker is None:
             return info
-        events = self._scheduler.event_bus.drain()
         self._effectiveness_tracker.process_events(events)
         self._effectiveness_tracker.update_step(self, ctx)
         episode_done = any(dones[agent_id][0] for agent_id in dones)
@@ -347,6 +522,7 @@ class BaseEnv(gymnasium.Env):
                 "command_use_battlefield": bool(getattr(combat, "command_use_battlefield_assessment", False)),
                 "effectiveness_eval": bool(getattr(combat, "enable_effectiveness_eval", False)),
                 "cluster_snapshot": bool(getattr(combat, "enable_cluster_snapshot", False)),
+                "cluster_control": bool(getattr(combat, "enable_cluster_control", False)),
                 "fuel_termination": bool(getattr(combat, "enable_fuel_termination", False)),
             },
             "engagement_rule": getattr(combat, "engagement_rule", "WEAPONS_FREE"),
@@ -479,8 +655,10 @@ class BaseEnv(gymnasium.Env):
         try:
             assert np.isnan(data).sum() == 0
         except AssertionError:
-            import pdb
-            pdb.set_trace()
+            if not getattr(self, "_nan_pack_warned", False):
+                logger.warning("NaN detected in packed observation; replacing with zeros")
+                self._nan_pack_warned = True
+            data = np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0)
         # only return data that belongs to RL agents
         return data[:self.num_agents, ...]
 

@@ -7,7 +7,7 @@ from typing import Literal, Union, List
 
 import jsbsim
 from .catalog import Property, Catalog
-from ..utils.utils import get_root_dir, LLA2NEU, NEU2LLA
+from ..utils.utils import get_root_dir, LLA2NEU, NEU2LLA, in_range_rad
 
 TeamColors = Literal["Red", "Blue", "Green", "Violet", "Orange"]
 
@@ -213,6 +213,41 @@ class AircraftSimulator(BaseSimulator):
         for prop, value in default_condition.items():
             self.set_property_value(prop, value)
 
+    def park_at_pose(self, position_neu, heading_rad: float) -> None:
+        """Freeze at an exact NEU position + true heading — used after RTB home arrival."""
+        self._rtb_parked = True
+        self._parked_position = np.asarray(position_neu, dtype=float).copy()
+        if self._parked_position.size < 3:
+            raise ValueError("park_at_pose requires a 3D NEU position")
+        self._parked_heading = float(heading_rad)
+        self._parked_geodetic = np.asarray(
+            NEU2LLA(
+                float(self._parked_position[0]),
+                float(self._parked_position[1]),
+                float(self._parked_position[2]),
+                self.lon0,
+                self.lat0,
+                self.alt0,
+            ),
+            dtype=float,
+        )
+        self.mission_waypoint = None
+        self._apply_parked_state()
+
+    def _apply_parked_state(self) -> None:
+        """Pin cached kinematics to the parked birth pose (no further flight)."""
+        if not getattr(self, "_rtb_parked", False):
+            return
+        pos = getattr(self, "_parked_position", None)
+        geo = getattr(self, "_parked_geodetic", None)
+        hdg = float(getattr(self, "_parked_heading", 0.0) or 0.0)
+        if pos is not None:
+            self._position[:] = np.asarray(pos, dtype=float)[:3]
+        if geo is not None:
+            self._geodetic[:] = np.asarray(geo, dtype=float)[:3]
+        self._posture[:] = np.array([0.0, 0.0, hdg], dtype=float)
+        self._velocity[:] = 0.0
+
     def run(self):
         """Runs JSBSim simulation until the agent interacts and update custom properties.
 
@@ -223,9 +258,14 @@ class AircraftSimulator(BaseSimulator):
         Returns:
             (bool): False if sim has met JSBSim termination criteria else True.
         """
+        if getattr(self, "_rtb_parked", False):
+            self._apply_parked_state()
+            return True
         if self.is_alive:
             if self.bloods <= 0:
                 self.shotdown()
+            if self._internal_guidance_allowed():
+                self._apply_mission_guidance()
             result = self.jsbsim_exec.run()
             if not result:
                 raise RuntimeError("JSBSim failed.")
@@ -234,6 +274,77 @@ class AircraftSimulator(BaseSimulator):
             return result
         else:
             return True
+
+    def _internal_guidance_allowed(self) -> bool:
+        if not getattr(self, "_enable_mission_guidance", False):
+            return False
+        if getattr(self, "_skip_internal_guidance_when_blending", False):
+            return False
+        if getattr(self, "_baseline_lowlevel_active", False):
+            return False
+        from ..systems.command.tracking_modes import agent_is_rotary_wing
+
+        if agent_is_rotary_wing(self):
+            return False
+        return True
+
+    def _apply_mission_guidance(self) -> None:
+        """CAC-style FCS override toward mission_waypoint (fixed-wing only)."""
+        if self.mission_waypoint is None:
+            return
+        pos = np.asarray(self.get_position(), dtype=float)
+        if pos is None or not np.all(np.isfinite(pos)):
+            return
+        _roll, _pitch, yaw = self.get_rpy()
+        delta = np.asarray(self.mission_waypoint, dtype=float) - pos
+        horizontal = float(np.linalg.norm(delta[:2]))
+        if horizontal < 1e-3 and abs(float(delta[2])) < 5.0:
+            return
+
+        desired_heading = np.arctan2(delta[1], delta[0])
+        heading_error = in_range_rad(desired_heading - yaw)
+        h_gain = float(getattr(self, "_mission_guidance_heading_gain", 1.2))
+        a_gain = float(getattr(self, "_mission_guidance_altitude_gain", 0.8))
+        a_scale = max(float(getattr(self, "_mission_guidance_altitude_scale", 1000.0)), 1.0)
+        heading_cmd = float(np.clip(h_gain * heading_error / np.pi, -1.0, 1.0))
+        # Abstract climb (+) toward waypoint altitude; map to F-16 elevator FCS.
+        from ..systems.command.tracking_modes import jet_elevator_cmd
+
+        climb_cmd = float(np.clip(a_gain * (float(delta[2]) / a_scale), -1.0, 1.0))
+        alt_cmd = jet_elevator_cmd(climb_cmd)
+
+        cap = 0.75
+        heading_cmd = float(np.clip(heading_cmd, -cap, cap))
+        alt_cmd = float(np.clip(alt_cmd, -0.70, 0.70))
+        if abs(heading_error) < 0.12:
+            new_ail = float(np.clip(heading_cmd * 0.30, -0.22, 0.22))
+            new_rud = float(np.clip(heading_cmd * 0.90, -cap, cap))
+        else:
+            bank_cap = 0.85
+            bank_cmd = float(np.clip(heading_cmd * 0.85, -bank_cap, bank_cap))
+            new_ail = bank_cmd
+            new_rud = float(np.clip(heading_cmd * 0.40, -0.55, 0.55))
+        new_ele = alt_cmd
+
+        mode = str(getattr(self, "_mission_guidance_mode", "override")).lower()
+        if mode == "override":
+            self.set_property_value(Catalog.fcs_aileron_cmd_norm, new_ail)
+            self.set_property_value(Catalog.fcs_rudder_cmd_norm, new_rud)
+            self.set_property_value(Catalog.fcs_elevator_cmd_norm, new_ele)
+        else:
+            w = float(np.clip(getattr(self, "_mission_guidance_weight", 1.0), 0.0, 1.0))
+            cur_ail = float(self.get_property_value(Catalog.fcs_aileron_cmd_norm))
+            cur_ele = float(self.get_property_value(Catalog.fcs_elevator_cmd_norm))
+            cur_rud = float(self.get_property_value(Catalog.fcs_rudder_cmd_norm))
+            self.set_property_value(
+                Catalog.fcs_aileron_cmd_norm, float(np.clip((1 - w) * cur_ail + w * new_ail, -1.0, 1.0))
+            )
+            self.set_property_value(
+                Catalog.fcs_rudder_cmd_norm, float(np.clip((1 - w) * cur_rud + w * new_rud, -1.0, 1.0))
+            )
+            self.set_property_value(
+                Catalog.fcs_elevator_cmd_norm, float(np.clip((1 - w) * cur_ele + w * new_ele, -1.0, 1.0))
+            )
 
     def close(self):
         """ Closes the simulation and any plots. """
@@ -395,6 +506,11 @@ class MissileSimulator(BaseSimulator):
         self._nyz_max = 30  # max overload
         self._Rc = 300      # radius of explosion, unit: m
         self._v_min = 150   # minimun velocity, unit: m/s
+        # Track-strike / demo: close and detonate on target — never miss while target alive.
+        self._guaranteed_hit = False
+        self._guaranteed_close_speed_mps = 320.0
+        self._guaranteed_min_flight_s = 2.0
+        self._hit_geodetic = None
 
     @property
     def is_alive(self):
@@ -467,20 +583,105 @@ class MissileSimulator(BaseSimulator):
         self.__status = MissileSimulator.LAUNCHED
         self._distance_pre = np.inf
         self._distance_increment = deque(maxlen=int(5 / self.dt))  # 5s of distance increment -- can't hit
-        self._left_t = int(1 / self.dt)  # remove missile 1s after its destroying
+        # Brief linger so the same step can still publish HIT geo; then drop from WS.
+        self._left_t = 2
 
     def target(self, target: AircraftSimulator):
         self.target_aircraft = target  # TODO: change target?
         self.target_aircraft.under_missiles.append(self)
 
+    def enable_guaranteed_hit(
+        self,
+        *,
+        close_speed_mps: float = 320.0,
+        kill_radius_m: float = 500.0,
+        min_flight_s: float = 2.0,
+    ) -> None:
+        """Force intercept + kill for track-strike (missile owns terminal chase)."""
+        self._guaranteed_hit = True
+        self._guaranteed_close_speed_mps = max(180.0, float(close_speed_mps))
+        self._guaranteed_min_flight_s = max(0.5, float(min_flight_s))
+        self._Rc = max(float(self._Rc), float(kill_radius_m), 300.0)
+        self._t_max = max(float(self._t_max), 90.0)
+        self._v_min = 50.0
+
+    def _sync_pose_from_velocity(self) -> None:
+        vel = self.get_velocity()
+        speed = float(np.linalg.norm(vel))
+        if speed < 1e-6:
+            return
+        theta = float(np.arcsin(np.clip(vel[2] / speed, -1.0, 1.0)))
+        phi = float(np.arctan2(vel[1], vel[0]))
+        self._posture[:] = np.array([0.0, theta, phi], dtype=float)
+
+    def _detonate_on_target(self) -> None:
+        target = self.target_aircraft
+        if target is None:
+            self.__status = MissileSimulator.MISS
+            return
+        try:
+            self._position[:] = np.asarray(target.get_position(), dtype=float)
+            self._geodetic[:] = np.asarray(target.get_geodetic(), dtype=float)
+        except Exception:
+            self._geodetic[:] = NEU2LLA(*self.get_position(), self.lon0, self.lat0, self.alt0)
+        self._hit_geodetic = [float(v) for v in self._geodetic]
+        self.__status = MissileSimulator.HIT
+        if getattr(target, "is_alive", False):
+            target.shotdown()
+
+    def _run_guaranteed_intercept(self) -> None:
+        target = self.target_aircraft
+        if target is None or not getattr(target, "is_alive", False):
+            self.__status = MissileSimulator.MISS
+            return
+        target_pos = np.asarray(target.get_position(), dtype=float)
+        missile_pos = np.asarray(self.get_position(), dtype=float)
+        delta = target_pos - missile_pos
+        distance = float(np.linalg.norm(delta))
+        # Pace close speed so short-range shots stay visible for a few seconds on the map.
+        min_flight = float(getattr(self, "_guaranteed_min_flight_s", 2.0))
+        close_speed = float(self._guaranteed_close_speed_mps)
+        if distance > 1.0 and self._t < min_flight:
+            paced = distance / max(min_flight - self._t, 0.35)
+            close_speed = float(np.clip(paced, 160.0, close_speed))
+        step_close = close_speed * float(self.dt)
+        hit_radius = max(float(self._Rc), 80.0)
+        # Hold detonation until min flight time except for point-blank / timeout.
+        point_blank = distance <= 40.0
+        timed_out = self._t >= min(self._t_max, 30.0)
+        flight_ready = self._t >= min_flight or point_blank or timed_out
+        if flight_ready and (distance <= hit_radius or distance <= step_close * 1.05 or timed_out):
+            self._detonate_on_target()
+            return
+        direction = delta / max(distance, 1e-6)
+        self._velocity[:] = direction * close_speed
+        self._position[:] = missile_pos + direction * min(step_close, max(distance - 15.0, 0.0))
+        self._geodetic[:] = NEU2LLA(*self.get_position(), self.lon0, self.lat0, self.alt0)
+        self._sync_pose_from_velocity()
+        if self._t < self._t_thrust:
+            self._m = max(1.0, self._m - self.dt * self._dm)
+
     def run(self):
+        # Terminal state is sticky — do not overwrite HIT→MISS after detonation.
+        if self.is_done:
+            return
         self._t += self.dt
+        if self.target_aircraft is None:
+            self.__status = MissileSimulator.MISS
+            return
+        if self._guaranteed_hit:
+            self._run_guaranteed_intercept()
+            return
         action, distance = self._guidance()
         self._distance_increment.append(distance > self._distance_pre)
         self._distance_pre = distance
         if distance < self._Rc and self.target_aircraft.is_alive:
             self.__status = MissileSimulator.HIT
             self.target_aircraft.shotdown()
+            try:
+                self._hit_geodetic = [float(v) for v in self.target_aircraft.get_geodetic()]
+            except Exception:
+                self._hit_geodetic = [float(v) for v in self.get_geodetic()]
         elif (self._t > self._t_max) or (np.linalg.norm(self.get_velocity()) < self._v_min) \
                 or np.sum(self._distance_increment) >= self._distance_increment.maxlen or not self.target_aircraft.is_alive:
             self.__status = MissileSimulator.MISS

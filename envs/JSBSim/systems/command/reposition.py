@@ -1,11 +1,15 @@
 """Auto-reposition policy when formation members are lost."""
 
+import logging
 from typing import Any, Dict, List
 
 from ...system_configs.scenario_loader import SystemConfigBundle
 from ..formation import FormationRole
 from .decision_types import Command, CommandType, DecisionLevel
 from .task_assignment import AssignedTask
+
+
+logger = logging.getLogger(__name__)
 
 
 class CommandRepositionPolicy:
@@ -30,6 +34,8 @@ class CommandRepositionPolicy:
         for event in events:
             event_type = str(event.get("type", ""))
             formation_id = event.get("formation_id")
+            if self._formation_id_is_mixed(env, formation_id):
+                continue
             if event_type == "wingman_lost":
                 actions.extend(self._handle_wingman_lost(env, formation_id, event, current_time))
             elif event_type == "leader_promoted":
@@ -39,6 +45,20 @@ class CommandRepositionPolicy:
             ctx.info["command_reposition"] = actions
             self._merge_pending_commands(ctx, actions)
         return actions
+
+    @staticmethod
+    def _formation_id_is_mixed(env, formation_id) -> bool:
+        if not formation_id:
+            return False
+        try:
+            from clustercontrol.search_patrol import formation_is_mixed_airframe
+        except ImportError:
+            return False
+        for agent in getattr(env, "agents", {}).values():
+            formation = getattr(agent, "formation", None)
+            if formation is not None and str(getattr(formation, "formation_id", "")) == str(formation_id):
+                return formation_is_mixed_airframe(formation)
+        return False
 
     def _handle_wingman_lost(
         self,
@@ -167,8 +187,12 @@ class CommandRepositionPolicy:
         if formation is not None and hasattr(formation, "get_wingman_desired_world_position"):
             try:
                 agent.mission_waypoint = formation.get_wingman_desired_world_position(agent)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Failed to assign rejoin waypoint for %s: %s",
+                    getattr(agent, "uid", "?"),
+                    exc,
+                )
 
     @staticmethod
     def _merge_pending_commands(ctx, actions: List[Dict[str, Any]]) -> None:

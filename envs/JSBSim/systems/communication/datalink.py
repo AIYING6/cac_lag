@@ -1,7 +1,9 @@
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
+
+from .mesh_router import MeshRouter
 
 
 @dataclass
@@ -41,6 +43,11 @@ class TeamDatalink:
         for uid in sensor_systems.keys():
             self._shared_by_agent[uid] = []
 
+        agent_uids = list(sensor_systems.keys())
+        adjacency = None
+        if enable_mesh and mesh_map is not None and link_monitor is not None:
+            adjacency = MeshRouter.build_adjacency(env, agent_uids, link_monitor)
+
         for uid, sensor_system in sensor_systems.items():
             agent = env.agents[uid]
             if not getattr(agent, "is_alive", True):
@@ -58,23 +65,16 @@ class TeamDatalink:
             for dest_uid in recipients:
                 if dest_uid not in sensor_systems or dest_uid == uid:
                     continue
-                dest_agent = env.agents[dest_uid]
-                can_share = False
-                partner_link = None
-                if link_monitor is not None:
-                    can_share, partner_link = link_monitor.can_share(agent, dest_agent)
-                else:
-                    can_share = self._in_comm_range(agent, dest_agent)
-
-                if (
-                    not can_share
-                    and enable_mesh
-                    and mesh_map is not None
-                    and dest_uid in mesh_map.get(uid, [])
-                ):
-                    can_share = True
-                    partner_link = None
-
+                can_share, partner_link = self._resolve_share_link(
+                    env,
+                    link_monitor,
+                    uid,
+                    dest_uid,
+                    mesh_map=mesh_map,
+                    enable_mesh=enable_mesh,
+                    adjacency=adjacency,
+                    max_range_m=self.max_range_m,
+                )
                 if not can_share:
                     continue
 
@@ -93,6 +93,54 @@ class TeamDatalink:
                             last_updated_step=step_index,
                         )
                     )
+
+    @staticmethod
+    def _resolve_share_link(
+        env,
+        link_monitor,
+        source_uid: str,
+        dest_uid: str,
+        *,
+        mesh_map: Optional[Dict[str, List[str]]],
+        enable_mesh: bool,
+        adjacency: Optional[Dict[str, List[str]]],
+        max_range_m: float,
+    ) -> Tuple[bool, Optional[object]]:
+        agent_a = env.agents[source_uid]
+        agent_b = env.agents[dest_uid]
+
+        if link_monitor is not None:
+            can_direct, direct_link = link_monitor.can_share(agent_a, agent_b)
+            if can_direct:
+                return True, direct_link
+
+            if (
+                enable_mesh
+                and mesh_map is not None
+                and dest_uid in mesh_map.get(source_uid, [])
+                and adjacency is not None
+            ):
+                path = MeshRouter.find_path(adjacency, source_uid, dest_uid)
+                if path is None or len(path) < 2:
+                    return False, None
+
+                worst_link = None
+                for hop_index in range(len(path) - 1):
+                    hop_a = env.agents[path[hop_index]]
+                    hop_b = env.agents[path[hop_index + 1]]
+                    can_hop, hop_link = link_monitor.can_share(hop_a, hop_b)
+                    if not can_hop:
+                        return False, None
+                    if worst_link is None or hop_link.packet_loss > worst_link.packet_loss:
+                        worst_link = hop_link
+                return True, worst_link
+
+            return False, None
+
+        if max_range_m <= 0:
+            return True, None
+        distance = float(np.linalg.norm(agent_a.get_position() - agent_b.get_position()))
+        return distance <= max_range_m, None
 
     def get_shared_for(self, agent_uid: str) -> List[SharedTrack]:
         return list(self._shared_by_agent.get(agent_uid, []))

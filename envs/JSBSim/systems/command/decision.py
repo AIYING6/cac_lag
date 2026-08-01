@@ -6,6 +6,7 @@ import numpy as np
 
 from ...system_configs.scenario_loader import SystemConfigBundle
 from ..formation import FormationRole
+from ..missile_inventory import get_remaining_missiles
 from .decision_types import (
     Command,
     CommandType,
@@ -25,8 +26,25 @@ THREAT_LEVEL_MAP = {
 }
 
 
+def search_mission_active(ctx, env=None) -> bool:
+    if env is not None and getattr(env, "IS_SEARCH_ENV", False):
+        return True
+    cluster = ctx.info.get("cluster") or {}
+    if str(cluster.get("preset", "")).lower() == "search":
+        return True
+    config = getattr(env, "config", None) if env is not None else None
+    return str(getattr(config, "cluster_preset", "") or "").lower() == "search"
+
+
 def situation_from_info(agent_uid: str, ctx) -> dict:
-    """Prefer unified_picture.situation; fallback to top-level situation."""
+    """Prefer threat-assessed situation, then perception situation, then unified_picture."""
+    situation = dict(ctx.info.get("situation", {}).get(agent_uid, {}))
+    if situation.get("assessed_by_threat_system"):
+        return situation
+
+    if situation.get("step") is not None:
+        return situation
+
     unified = ctx.info.get("unified_picture", {}).get(agent_uid)
     if isinstance(unified, dict):
         nested = unified.get("situation")
@@ -59,7 +77,7 @@ def situation_from_info(agent_uid: str, ctx) -> dict:
             "attack_window_open": bool(threat_summary.get("attack_window_open", False)),
         }
 
-    return dict(ctx.info.get("situation", {}).get(agent_uid, {}))
+    return situation
 
 
 def battlefield_from_info(agent, ctx) -> dict:
@@ -134,8 +152,12 @@ class CommandDecisionSystem:
 
         context = self._build_context(leader, env, ctx)
         result.context = context
-        strategic_action = self._strategic_decision(context)
-        tactical_commands = self._tactical_decision(leader, context, strategic_action, current_time)
+        if search_mission_active(ctx, env):
+            strategic_action = "patrol"
+            tactical_commands: List[Command] = []
+        else:
+            strategic_action = self._strategic_decision(context)
+            tactical_commands = self._tactical_decision(leader, context, strategic_action, current_time)
         result.commands = tactical_commands
         result.recommended_action = strategic_action
         result.confidence = self._calculate_confidence(context)
@@ -214,15 +236,11 @@ class CommandDecisionSystem:
         context.wingmen_count = len(wingmen)
         context.wingmen_alive = sum(1 for item in wingmen if item.get("alive", False))
 
-        context.missiles_remaining = int(getattr(leader, "num_left_missiles", 0))
+        context.missiles_remaining = get_remaining_missiles(env, leader.uid, leader)
         max_bloods = float(getattr(leader, "bloods", 100) or 100)
         context.health_norm = float(getattr(leader, "bloods", 100)) / max(max_bloods, 1.0)
 
-        enemies = [enemy for enemy in leader.enemies if enemy.is_alive]
-        context.enemy_count = len(enemies)
-        if enemies:
-            distances = [float(np.linalg.norm(enemy.get_position() - leader.get_position())) for enemy in enemies]
-            context.min_enemy_distance = min(distances)
+        context.enemy_count = context.threat_count
 
         battlefield = battlefield_from_info(leader, ctx)
         if battlefield:

@@ -21,9 +21,15 @@ if str(ROOT) not in sys.path:
 
 from scripts.benchmark.metrics import (  # noqa: E402
     EPISODE_CSV_FIELDS,
-    EpisodeAccumulator,
     episode_done,
     unpack_step_dones,
+)
+from scripts.benchmark.trace_metrics import (  # noqa: E402
+    EVENT_CSV_FIELDS,
+    MESSAGE_CSV_FIELDS,
+    STEP_CSV_FIELDS,
+    EpisodeTraceRecorder,
+    append_csv_rows,
 )
 
 DEFAULT_SCENARIO = "5v5/NoWeapon/CommandAcceptance"
@@ -105,8 +111,9 @@ def run_episode(
     rng: np.random.Generator,
     max_steps: int,
     neural_policy: Optional[Any] = None,
-) -> Tuple[Dict[str, Any], EpisodeAccumulator, bool]:
-    accumulator = EpisodeAccumulator(env)
+    trace: Optional[EpisodeTraceRecorder] = None,
+) -> Tuple[Dict[str, Any], EpisodeTraceRecorder, bool]:
+    recorder = trace or EpisodeTraceRecorder(env, record_steps=False, record_events=False)
     obs = reset_env(env)
     if neural_policy is not None:
         neural_policy.reset_episode()
@@ -124,13 +131,13 @@ def run_episode(
         else:
             obs, rewards, dones, info = step_result
 
-        accumulator.observe_step(rewards, info, env)
+        recorder.observe_step(rewards, info, env)
         done_map = unpack_step_dones(env, dones)
         if episode_done(done_map, env.current_step, max_steps):
             terminated_early = any(done_map.values())
             break
 
-    return accumulator.last_info, accumulator, terminated_early
+    return recorder.last_info, recorder, terminated_early
 
 
 def write_config(path: Path, payload: dict) -> None:
@@ -184,7 +191,23 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=None, help="Default: experiments/<experiment-id>")
     parser.add_argument("--max-steps", type=int, default=None, help="Override scenario max_steps")
     parser.add_argument("--save-final-info", action="store_true", help="Save last-step info JSON per episode")
+    parser.add_argument("--save-steps", action="store_true", help="Write steps.csv (step-level subsystem metrics)")
+    parser.add_argument("--save-events", action="store_true", help="Write events.csv (discrete subsystem event flow)")
+    parser.add_argument(
+        "--save-messages",
+        action="store_true",
+        help="Write messages.csv (comm message log; implies --save-events)",
+    )
+    parser.add_argument(
+        "--step-log-interval",
+        type=int,
+        default=1,
+        help="Record one steps.csv row every N simulation steps (default: 1)",
+    )
     args = parser.parse_args()
+
+    if args.save_messages:
+        args.save_events = True
 
     if args.action_policy == "neural" and args.model_dir is None:
         parser.error("--action-policy neural requires --model-dir")
@@ -238,6 +261,12 @@ def main() -> None:
     master_csv = output_dir / "episodes.csv"
     if master_csv.exists():
         master_csv.unlink()
+    master_steps_csv = output_dir / "steps.csv"
+    master_events_csv = output_dir / "events.csv"
+    master_messages_csv = output_dir / "messages.csv"
+    for path in (master_steps_csv, master_events_csv, master_messages_csv):
+        if path.exists():
+            path.unlink()
 
     for seed in seeds:
         seed_dir = output_dir / "seeds" / f"seed{seed}"
@@ -251,16 +280,31 @@ def main() -> None:
         print(f"[seed {seed}] running {args.episodes} episodes...", flush=True)
 
         for episode in range(args.episodes):
+            trace = EpisodeTraceRecorder(
+                env,
+                step_interval=args.step_log_interval,
+                record_steps=args.save_steps,
+                record_events=args.save_events,
+                record_messages=args.save_messages,
+            )
+            trace.set_episode_meta(
+                experiment_id=args.experiment_id,
+                method=args.method,
+                scenario=args.scenario,
+                seed=seed,
+                episode=episode,
+            )
             start = time.perf_counter()
-            last_info, accumulator, terminated_early = run_episode(
+            last_info, recorder, terminated_early = run_episode(
                 env,
                 action_policy=args.action_policy,
                 rng=rng,
                 max_steps=max_steps,
                 neural_policy=neural_policy,
+                trace=trace,
             )
             wall_time_s = time.perf_counter() - start
-            row = accumulator.build_row(
+            row = recorder.build_row(
                 experiment_id=args.experiment_id,
                 method=args.method,
                 scenario=args.scenario,
@@ -274,6 +318,46 @@ def main() -> None:
             write_header = not master_csv.exists() or master_csv.stat().st_size == 0
             append_episode_row(master_csv, row, write_header=write_header)
             append_episode_row(seed_dir / "episodes.csv", row, write_header=episode == 0)
+
+            if args.save_steps and recorder.step_rows:
+                append_csv_rows(
+                    master_steps_csv,
+                    STEP_CSV_FIELDS,
+                    recorder.step_rows,
+                    write_header=not master_steps_csv.exists() or master_steps_csv.stat().st_size == 0,
+                )
+                append_csv_rows(
+                    seed_dir / "steps.csv",
+                    STEP_CSV_FIELDS,
+                    recorder.step_rows,
+                    write_header=episode == 0,
+                )
+            if args.save_events and recorder.event_rows:
+                append_csv_rows(
+                    master_events_csv,
+                    EVENT_CSV_FIELDS,
+                    recorder.event_rows,
+                    write_header=not master_events_csv.exists() or master_events_csv.stat().st_size == 0,
+                )
+                append_csv_rows(
+                    seed_dir / "events.csv",
+                    EVENT_CSV_FIELDS,
+                    recorder.event_rows,
+                    write_header=episode == 0,
+                )
+            if args.save_messages and recorder.message_rows:
+                append_csv_rows(
+                    master_messages_csv,
+                    MESSAGE_CSV_FIELDS,
+                    recorder.message_rows,
+                    write_header=not master_messages_csv.exists() or master_messages_csv.stat().st_size == 0,
+                )
+                append_csv_rows(
+                    seed_dir / "messages.csv",
+                    MESSAGE_CSV_FIELDS,
+                    recorder.message_rows,
+                    write_header=episode == 0,
+                )
 
             if args.save_final_info:
                 info_path = seed_dir / "final_info" / f"episode_{episode:04d}.json"

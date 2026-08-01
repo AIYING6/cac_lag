@@ -14,8 +14,8 @@ class MultipleCombatEnv(BaseEnv):
     """
     MultipleCombatEnv is an multi-player competitive environment.
     """
-    def __init__(self, config_name: str):
-        super().__init__(config_name)
+    def __init__(self, config_name: str, session_overlay=None):
+        super().__init__(config_name, session_overlay=session_overlay)
         # Env-Specific initialization here!
         self._create_records = False
 
@@ -24,14 +24,19 @@ class MultipleCombatEnv(BaseEnv):
         return self.task.share_observation_space
 
     def load_task(self):
-        taskname = getattr(self.config, 'task', None)
-        if taskname == 'multiplecombat':
+        taskname = str(getattr(self.config, "task", "") or "").strip().lower()
+        if taskname in ("cluster_search", "search"):
+            raise NotImplementedError(
+                f"task={taskname!r} must use SearchEnv "
+                "(from envs.JSBSim.search_mission import SearchEnv or clustercontrol SessionRunner)."
+            )
+        if taskname == "multiplecombat":
             self.task = MultipleCombatTask(self.config)
-        elif taskname == 'hierarchical_multiplecombat':
+        elif taskname == "hierarchical_multiplecombat":
             self.task = HierarchicalMultipleCombatTask(self.config)
-        elif taskname == 'multiplecombat_shoot':
+        elif taskname == "multiplecombat_shoot":
             self.task = MultipleCombatShootTask(self.config)
-        elif taskname == 'hierarchical_multiplecombat_shoot':
+        elif taskname == "hierarchical_multiplecombat_shoot":
             self.task = HierarchicalMultipleCombatShootTask(self.config)
         else:
             raise NotImplementedError(f"Unknown taskname: {taskname}")

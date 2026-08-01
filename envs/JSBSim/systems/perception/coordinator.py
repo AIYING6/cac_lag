@@ -1,3 +1,4 @@
+import logging
 from typing import Dict, Optional
 
 from ...system_configs.scenario_loader import SystemConfigBundle
@@ -9,6 +10,9 @@ from .fusion_inputs import build_fusion_measurements
 from .measurement import enrich_sensor_snapshot, resolve_target
 from .sensors import SensorSystem
 from .situation import SituationPictureBuilder
+
+
+logger = logging.getLogger(__name__)
 
 
 class PerceptionCoordinator:
@@ -64,12 +68,22 @@ class PerceptionCoordinator:
                     delattr(agent, "sensor_system")
                 continue
             radar_config = self.system_configs.get_radar(aircraft_cfg.radar_model)
+            detection_spec_m = float(getattr(combat, "detection_min_range_m", 0.0))
+            if detection_spec_m > 0.0 and radar_config.max_range < detection_spec_m:
+                logger.warning(
+                    "Radar %s max_range %.0fm is below detection_min_range_m %.0fm for %s",
+                    aircraft_cfg.radar_model,
+                    radar_config.max_range,
+                    detection_spec_m,
+                    uid,
+                )
             sensor_system = SensorSystem(
                 agent,
                 radar_config,
                 radar_on=radar_on_at_start,
                 eo_enabled=bool(getattr(aircraft_cfg, "eo_enabled", False)),
                 eo_identification_range_m=eo_range,
+                max_air_tracks=max_tracks,
             )
             self._sensor_systems[uid] = sensor_system
             agent.sensor_system = sensor_system

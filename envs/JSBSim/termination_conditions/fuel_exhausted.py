@@ -13,9 +13,10 @@ class FuelExhausted(BaseTerminationCondition):
         fuel_norm = float(agent.get_fuel_norm()) if hasattr(agent, "get_fuel_norm") else 1.0
         done = fuel_norm <= self.fuel_threshold
         if done:
-            self.log(
+            self.log_once(
+                f"{agent_id}:fuel_exhausted",
                 f"{agent_id} fuel exhausted (fuel={fuel_norm:.2%}, "
-                f"threshold={self.fuel_threshold:.2%}). Total Steps={env.current_step}"
+                f"threshold={self.fuel_threshold:.2%}). Total Steps={env.current_step}",
             )
             info = dict(info) if info else {}
             info["termination_reason"] = "fuel_exhausted"

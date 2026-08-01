@@ -412,7 +412,7 @@ tests/test_coordination.py
 | 算法 | PPO、MAPPO | + SAC/TD3/Attention | 阶段 6 |
 | Runner | jsbsim / selfplay / share | + offpolicy / human / mixin | 保留 LAG 结构，按需加 runner |
 | 场景 | 最多 2v2 | 3v3、4v4、human | 阶段 5 |
-| 日志 | wandb | SwanLab | 阶段 6 可选 |
+| 日志 | SwanLab（`--use-swanlab`）+ `metrics.csv` fallback | SwanLab | **已完成** |
 | Web | 无 | 全栈 | 阶段 6 |
 | 测试 | test_jsbsim、test_ppo | systems smoke、backend smoke | **保留 LAG 测试，逐阶段追加** |
 

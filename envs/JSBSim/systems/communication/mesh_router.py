@@ -1,7 +1,7 @@
 """Multi-hop tactical mesh reachability (same-team adjacency + BFS)."""
 
 from collections import deque
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 class MeshRouter:
@@ -28,6 +28,27 @@ class MeshRouter:
                 adjacency[uid].append(partner.uid)
                 adjacency[partner.uid].append(uid)
         return adjacency
+
+    @staticmethod
+    def find_path(adjacency: Dict[str, List[str]], start_uid: str, dest_uid: str) -> Optional[List[str]]:
+        if start_uid == dest_uid:
+            return [start_uid]
+        if start_uid not in adjacency:
+            return None
+
+        queue = deque([(start_uid, [start_uid])])
+        visited = {start_uid}
+        while queue:
+            current, path = queue.popleft()
+            for neighbor in adjacency.get(current, []):
+                if neighbor in visited:
+                    continue
+                next_path = path + [neighbor]
+                if neighbor == dest_uid:
+                    return next_path
+                visited.add(neighbor)
+                queue.append((neighbor, next_path))
+        return None
 
     @staticmethod
     def reachable_from(start_uid: str, adjacency: Dict[str, List[str]]) -> List[str]:

@@ -85,18 +85,34 @@ class SimulationScheduler:
             a_action = env.task.normalize_action(env, agent_id, ctx.actions[agent_id])
             if hasattr(env, "blend_agent_action"):
                 a_action = env.blend_agent_action(env.agents[agent_id], a_action)
-            env.agents[agent_id].set_property_values(env.task.action_var, a_action)
+            agent = env.agents[agent_id]
+            agent.set_property_values(env.task.action_var, a_action)
+            if hasattr(env, "apply_rotary_collective"):
+                env.apply_rotary_collective(agent, a_action)
         self.event_bus.emit(SimEventType.ACTION_APPLIED, step=ctx.step_index)
 
     def _physics_tick(self, env, ctx: StepContext) -> None:
+        from ..systems.command.tracking_modes import (
+            stabilize_jet_patrol_state,
+            stabilize_rotary_patrol_state,
+        )
+
         for _ in range(env.agent_interaction_steps):
             for sim in env._jsbsims.values():
                 sim.run()
             for sim in env._tempsims.values():
                 sim.run()
+            for sim in env._jsbsims.values():
+                stabilize_rotary_patrol_state(sim)
+                stabilize_jet_patrol_state(sim)
         self.event_bus.emit(SimEventType.PHYSICS_TICK, step=ctx.step_index)
 
     def _systems_update(self, env, ctx: StepContext) -> None:
+        """Run tactical subsystems before actions when coordinated pipeline is active.
+
+        In coordinated mode (action blender / auto command / path planning), decisions
+        for step N use the world state at the end of step N-1, then actions apply.
+        """
         coordinated = hasattr(env, "uses_coordinated_pipeline") and env.uses_coordinated_pipeline()
         if not coordinated and hasattr(env, "_weapon_system"):
             env._weapon_system.update(env, ctx, self.event_bus)
@@ -106,10 +122,14 @@ class SimulationScheduler:
             env._assessment_coordinator.update(env, ctx, self.event_bus)
         if hasattr(env, "_formation_manager"):
             env._formation_manager.update(env, ctx, self.event_bus)
+        if hasattr(env, "_cluster_coordinator") and env._cluster_coordinator is not None:
+            env._cluster_coordinator.pre_command(env, ctx)
         if hasattr(env, "_command_coordinator"):
             env._command_coordinator.update(env, ctx, self.event_bus)
         if hasattr(env, "_path_planning_coordinator"):
             env._path_planning_coordinator.update(env, ctx)
+        if hasattr(env, "_cluster_coordinator") and env._cluster_coordinator is not None:
+            env._cluster_coordinator.post_command(env, ctx)
         self.event_bus.emit(SimEventType.SYSTEMS_UPDATE, step=ctx.step_index)
 
     def _weapon_update(self, env, ctx: StepContext) -> None:

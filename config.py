@@ -46,12 +46,12 @@ def _get_prepare_config(parser: argparse.ArgumentParser):
             number of env steps to train (default: 1e7)
         --model-dir <str>
             by default None. set the path to pretrained model.
-        --use-wandb
-            [for wandb usage], by default False, if set, will log date to wandb server.
+        --use-swanlab
+            [for swanlab usage], by default False, if set, will log data to swanlab server.
+        --swanlab-mode <str>
+            [for swanlab usage], specify swanlab mode: 'cloud', 'local', or 'disabled'.
         --user-name <str>
-            [for wandb usage], to specify user's name for simply collecting training data.
-        --wandb-name <str>
-            [for wandb usage], to specify user's name for simply collecting training data.
+            for setproctitle use
     """
     group = parser.add_argument_group("Prepare parameters")
     group.add_argument("--env-name", type=str, default='JSBSim',
@@ -72,12 +72,15 @@ def _get_prepare_config(parser: argparse.ArgumentParser):
                        help='Number of environment steps to train (default: 1e7)')
     group.add_argument("--model-dir", type=str, default=None,
                        help="By default None. set the path to pretrained model.")
-    group.add_argument("--use-wandb", action='store_true', default=False,
-                       help="[for wandb usage], by default False, if set, will log date to wandb server.")
+    group.add_argument("--use-swanlab", action='store_true', default=False,
+                       help="[for swanlab usage], by default False, if set, will log data to swanlab server.")
+    group.add_argument("--swanlab-mode", type=str, default='cloud', choices=['cloud', 'local', 'disabled'],
+                       help="[for swanlab usage], specify swanlab mode: 'cloud', 'local', or 'disabled'. (default: cloud)")
+    group.add_argument("--swanlab-metrics-profile", type=str, default='core',
+                       choices=['core', 'diagnose', 'full'],
+                       help="[for swanlab usage], metric logging profile: core, diagnose, or full. (default: core)")
     group.add_argument("--user-name", type=str, default='liuqh',
                        help="for setprobtitle use")
-    group.add_argument("--wandb-name", type=str, default='liuqh',
-                       help="[for wandb usage], to specify user's name for simply collecting training data.")
     return parser
 
 
@@ -136,6 +139,10 @@ def _get_network_config(parser: argparse.ArgumentParser):
                        help="The gain # of last action layer")
     group.add_argument("--use-prior", action='store_true', default=False,
                        help="Whether to use prior hunman info to update network, use only on missile shoot task")
+    group.add_argument("--team-size", type=int, default=0,
+                       help="Agents per team for multi-agent shoot prior (0 = infer from obs width)")
+    group.add_argument("--shoot-prior-extra-obs-dim", type=int, default=0,
+                       help="Extra obs dims appended after relative slots (situation/formation/command)")
     return parser
 
 
@@ -284,6 +291,12 @@ def _get_eval_config(parser: argparse.ArgumentParser):
                        help="time duration between contiunous twice evaluation progress. (default 25)")
     group.add_argument("--eval-episodes", type=int, default=32,
                        help="number of episodes of a single evaluation. (default 32)")
+    group.add_argument("--eval-trace", action="store_true", default=False,
+                       help="Record subsystem step/event CSV during eval and log eval/subsystem/* metrics.")
+    group.add_argument("--eval-save-messages", action="store_true", default=False,
+                       help="When --eval-trace, also append eval_trace/messages.csv.")
+    group.add_argument("--eval-step-log-interval", type=int, default=1,
+                       help="Record one steps.csv row every N sim steps during eval (default: 1).")
     return parser
 
 def _get_render_config(parser: argparse.ArgumentParser):

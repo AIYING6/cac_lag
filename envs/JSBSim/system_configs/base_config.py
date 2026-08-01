@@ -1,6 +1,10 @@
+import logging
 from dataclasses import dataclass
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -12,6 +16,8 @@ class ConfigField:
     max_value: Optional[float] = None
     choices: Optional[List[Any]] = None
     description: str = ""
+    category: str = ""
+    unit: str = ""
 
 
 class BaseConfig:
@@ -23,6 +29,9 @@ class BaseConfig:
         self._values: Dict[str, Any] = {}
         for field_name, field_meta in self._field_metadata.items():
             self._values[field_name] = deepcopy(field_meta.default)
+        unknown_keys = [field_name for field_name in kwargs if field_name not in self._values]
+        if unknown_keys:
+            logger.warning("Unknown config keys ignored: %s", ", ".join(sorted(unknown_keys)))
         for field_name, value in kwargs.items():
             if field_name not in self._values:
                 continue

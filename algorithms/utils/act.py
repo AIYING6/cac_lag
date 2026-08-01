@@ -12,6 +12,7 @@ class ACTLayer(nn.Module):
         self._mlp_actlayer = False
         self._continuous_action = False
         self._multidiscrete_action = False
+        self._multidiscrete_beta_shoot = False
         self._mixed_action = False
         self._shoot_action = False
 
@@ -33,9 +34,15 @@ class ACTLayer(nn.Module):
         elif isinstance(act_space, gym.spaces.MultiDiscrete):
             self._multidiscrete_action = True
             action_dims = act_space.nvec
+            self._multidiscrete_beta_shoot = (
+                len(action_dims) == 4 and int(action_dims[-1]) == 2
+            )
             action_outs = []
-            for action_dim in action_dims:
-                action_outs.append(Categorical(input_dim, action_dim, gain))
+            for idx, action_dim in enumerate(action_dims):
+                if self._multidiscrete_beta_shoot and idx == len(action_dims) - 1:
+                    action_outs.append(BetaShootBernoulli(input_dim, 2, gain))
+                else:
+                    action_outs.append(Categorical(input_dim, action_dim, gain))
             self.action_outs = nn.ModuleList(action_outs)
         elif isinstance(act_space, gym.spaces.Tuple) and  \
               isinstance(act_space[0], gym.spaces.MultiDiscrete) and \
@@ -72,12 +79,22 @@ class ACTLayer(nn.Module):
         if self._multidiscrete_action:
             actions = []
             action_log_probs = []
-            for action_out in self.action_outs:
-                action_dist = action_out(x)
-                action = action_dist.mode() if deterministic else action_dist.sample()
-                action_log_prob = action_dist.log_probs(action)
-                actions.append(action)
-                action_log_probs.append(action_log_prob)
+            if self._multidiscrete_beta_shoot:
+                for action_out in self.action_outs[:-1]:
+                    action_dist = action_out(x)
+                    action = action_dist.mode() if deterministic else action_dist.sample()
+                    action_log_probs.append(action_dist.log_probs(action))
+                    actions.append(action)
+                shoot_action_dist = self.action_outs[-1](x, **kwargs)
+                shoot_action = shoot_action_dist.mode() if deterministic else shoot_action_dist.sample()
+                actions.append(shoot_action)
+                action_log_probs.append(shoot_action_dist.log_probs(shoot_action))
+            else:
+                for action_out in self.action_outs:
+                    action_dist = action_out(x)
+                    action = action_dist.mode() if deterministic else action_dist.sample()
+                    action_log_probs.append(action_dist.log_probs(action))
+                    actions.append(action)
             actions = torch.cat(actions, dim=-1)
             action_log_probs = torch.cat(action_log_probs, dim=-1).sum(dim=-1, keepdim=True)
         
@@ -119,16 +136,33 @@ class ACTLayer(nn.Module):
             x = self.mlp(x)
 
         if self._multidiscrete_action:
-            action = torch.transpose(action, 0, 1)
             action_log_probs = []
             dist_entropy = []
-            for action_out, act in zip(self.action_outs, action):
-                action_dist = action_out(x)
-                action_log_probs.append(action_dist.log_probs(act.unsqueeze(-1)))
+            if self._multidiscrete_beta_shoot:
+                discrete_action, shoot_action = action.split((3, 1), dim=-1)
+                discrete_action = torch.transpose(discrete_action, 0, 1)
+                for action_out, act in zip(self.action_outs[:-1], discrete_action):
+                    action_dist = action_out(x)
+                    action_log_probs.append(action_dist.log_probs(act.unsqueeze(-1)))
+                    if active_masks is not None:
+                        dist_entropy.append((action_dist.entropy() * active_masks) / active_masks.sum())
+                    else:
+                        dist_entropy.append(action_dist.entropy() / action_log_probs[-1].size(0))
+                shoot_action_dist = self.action_outs[-1](x, **kwargs)
+                action_log_probs.append(shoot_action_dist.log_probs(shoot_action))
                 if active_masks is not None:
-                    dist_entropy.append((action_dist.entropy() * active_masks) / active_masks.sum())
+                    dist_entropy.append((shoot_action_dist.entropy() * active_masks) / active_masks.sum())
                 else:
-                    dist_entropy.append(action_dist.entropy() / action_log_probs[-1].size(0))
+                    dist_entropy.append(shoot_action_dist.entropy() / action_log_probs[-1].size(0))
+            else:
+                action = torch.transpose(action, 0, 1)
+                for action_out, act in zip(self.action_outs, action):
+                    action_dist = action_out(x)
+                    action_log_probs.append(action_dist.log_probs(act.unsqueeze(-1)))
+                    if active_masks is not None:
+                        dist_entropy.append((action_dist.entropy() * active_masks) / active_masks.sum())
+                    else:
+                        dist_entropy.append(action_dist.entropy() / action_log_probs[-1].size(0))
             action_log_probs = torch.cat(action_log_probs, dim=-1).sum(dim=-1, keepdim=True)
             dist_entropy = torch.cat(dist_entropy, dim=-1).sum(dim=-1, keepdim=True)
 

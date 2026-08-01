@@ -80,6 +80,18 @@ class CombatConfig(BaseConfig):
         "mission_guidance_altitude_gain": ConfigField("mission_guidance_altitude_gain", float, 0.8, min_value=0.0),
         "mission_guidance_altitude_scale": ConfigField("mission_guidance_altitude_scale", float, 1000.0, min_value=1.0),
         "mission_guidance_throttle": ConfigField("mission_guidance_throttle", float, 0.7, min_value=0.4, max_value=0.9),
+        "mission_guidance_rotary_heading_gain": ConfigField("mission_guidance_rotary_heading_gain", float, 4.0, min_value=0.0),
+        "mission_guidance_rotary_altitude_gain": ConfigField("mission_guidance_rotary_altitude_gain", float, 1.4, min_value=0.0),
+        "mission_guidance_rotary_altitude_scale": ConfigField("mission_guidance_rotary_altitude_scale", float, 350.0, min_value=1.0),
+        "mission_guidance_rotary_throttle": ConfigField("mission_guidance_rotary_throttle", float, 0.58, min_value=0.4, max_value=0.9),
+        "enable_mission_guidance": ConfigField("enable_mission_guidance", bool, False),
+        "missile_guaranteed_hit": ConfigField("missile_guaranteed_hit", bool, False),
+        "mission_guidance_mode": ConfigField("mission_guidance_mode", str, "override"),
+        "mission_guidance_weight": ConfigField("mission_guidance_weight", float, 1.0, min_value=0.0, max_value=1.0),
+        "mission_guidance_min_autonomy": ConfigField("mission_guidance_min_autonomy", int, 0, min_value=0),
+        "use_low_altitude_termination": ConfigField("use_low_altitude_termination", bool, True),
+        "use_extreme_state_termination": ConfigField("use_extreme_state_termination", bool, True),
+        "use_overload_termination": ConfigField("use_overload_termination", bool, True),
         "enable_fuel_termination": ConfigField("enable_fuel_termination", bool, False),
         "fuel_threshold": ConfigField("fuel_threshold", float, 0.05, min_value=0.0, max_value=1.0),
         "max_fuel_lbs": ConfigField("max_fuel_lbs", float, 6000.0, min_value=1.0),
@@ -128,4 +140,68 @@ class CombatConfig(BaseConfig):
         ),
         "effectiveness_track_sa": ConfigField("effectiveness_track_sa", bool, True),
         "enable_cluster_snapshot": ConfigField("enable_cluster_snapshot", bool, False),
+        "enable_cluster_control": ConfigField("enable_cluster_control", bool, False),
+        "cluster_preset": ConfigField("cluster_preset", str, ""),
+        "cluster_decision_mode": ConfigField("cluster_decision_mode", str, "software_closed"),
+        "flight_mode": ConfigField("flight_mode", str, "rule_only"),
+        "avoidance_path_algorithm": ConfigField(
+            "avoidance_path_algorithm", str, "weighted_astar"
+        ),
+        "avoidance_grid_resolution_m": ConfigField(
+            "avoidance_grid_resolution_m", float, 1000.0, min_value=100.0
+        ),
+        "avoidance_max_iterations": ConfigField(
+            "avoidance_max_iterations", int, 12000, min_value=100
+        ),
+        "avoidance_safety_margin_m": ConfigField(
+            "avoidance_safety_margin_m", float, 800.0, min_value=0.0
+        ),
+        "avoidance_tracking_error_margin_m": ConfigField(
+            "avoidance_tracking_error_margin_m", float, 400.0, min_value=0.0
+        ),
+        "avoidance_planning_padding_m": ConfigField(
+            "avoidance_planning_padding_m", float, 10000.0, min_value=1000.0
+        ),
+        "avoidance_prediction_horizon_s": ConfigField(
+            "avoidance_prediction_horizon_s", float, 8.0, min_value=0.0
+        ),
+        "avoidance_replan_cooldown_steps": ConfigField(
+            "avoidance_replan_cooldown_steps", int, 90, min_value=0
+        ),
+        "avoidance_cruise_speed_mps": ConfigField(
+            "avoidance_cruise_speed_mps", float, 160.0, min_value=20.0
+        ),
+        "avoidance_min_turn_radius_m": ConfigField(
+            "avoidance_min_turn_radius_m", float, 1200.0, min_value=100.0
+        ),
+        "avoidance_max_climb_rate_mps": ConfigField(
+            "avoidance_max_climb_rate_mps", float, 20.0, min_value=1.0
+        ),
+        "avoidance_max_descent_rate_mps": ConfigField(
+            "avoidance_max_descent_rate_mps", float, 25.0, min_value=1.0
+        ),
+        "avoidance_takeoff_altitude_m": ConfigField(
+            "avoidance_takeoff_altitude_m", float, 250.0, min_value=0.0
+        ),
+        "avoidance_formation_stable_steps": ConfigField(
+            "avoidance_formation_stable_steps", int, 15, min_value=1
+        ),
+        "avoidance_form_up_timeout_steps": ConfigField(
+            "avoidance_form_up_timeout_steps", int, 600, min_value=1
+        ),
+        "avoidance_max_formation_dispersion_m": ConfigField(
+            "avoidance_max_formation_dispersion_m", float, 3000.0, min_value=100.0
+        ),
+        "avoidance_goal_arrival_radius_m": ConfigField(
+            "avoidance_goal_arrival_radius_m", float, 1000.0, min_value=100.0
+        ),
+        "avoidance_missile_threat_radius_m": ConfigField(
+            "avoidance_missile_threat_radius_m", float, 3500.0, min_value=100.0
+        ),
+        "avoidance_air_threat_radius_m": ConfigField(
+            "avoidance_air_threat_radius_m", float, 6000.0, min_value=100.0
+        ),
+        "avoidance_random_seed": ConfigField(
+            "avoidance_random_seed", int, 0, min_value=0
+        ),
     }

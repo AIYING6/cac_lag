@@ -9,7 +9,11 @@
 | `run_episodes.py` | 批量跑局 → `episodes.csv` + `config.json` |
 | `summarize_experiment.py` | 聚合 mean±std → `summary.csv` |
 | `merge_experiments.py` | 合并多组实验的 `episodes.csv` |
-| `policy_loader.py` | `--action-policy neural` 加载 checkpoint |
+| `--save-final-info` | 末步 info JSON |
+| `--save-steps` | 写 `steps.csv`（步级子系统指标） |
+| `--save-events` | 写 `events.csv`（离散事件流） |
+| `--save-messages` | 写 `messages.csv`（通信消息，隐含 `--save-events`） |
+| `--step-log-interval` | steps 采样间隔（默认 1） |
 
 ## 目录结构
 
@@ -66,7 +70,7 @@ enable_threat_assessment: true
 
 ---
 
-## episodes.csv 字段（49 列）
+## episodes.csv 字段（55 列）
 
 ### 标识与配置
 
@@ -137,7 +141,83 @@ enable_threat_assessment: true
 | `red/blue_battlefield_score` | `battlefield.Red/Blue.overall_score` |
 | `red/blue_battlefield_advantage` | `battlefield.*.advantage` |
 
+### 追踪聚合（需 `--save-steps`）
+
+| 列名 | 来源 |
+|------|------|
+| `mean_threat_score` | 局内 `steps.csv` 威胁均值 |
+| `imminent_threat_step_ratio` | 局内存在 imminent 威胁的步占比 |
+| `comm_degraded_ratio` | 局内 degraded 链路比例均值 |
+| `mesh_reachable_mean` | 局内 mesh 可达数均值 |
+| `shared_aircraft_count_mean` | 局内共享航迹数均值 |
+| `path_planning_active_ratio` | 局内活跃路径占 agent 比例 |
+
 完整列表见 `scripts/benchmark/metrics.py` → `EPISODE_CSV_FIELDS`。
+
+---
+
+## steps.csv（步级标量，需 `--save-steps`）
+
+每 N 步一行（`--step-log-interval`，默认 1），覆盖感知 / 通信 / 编队 / 指挥 / 路径 / 评估 / 武器 / 奖励。
+
+| 子系统 | 主要列 |
+|--------|--------|
+| 感知 | `mean_track_count`, `shared_aircraft_count_mean`, `local_contact_count_mean`, `mean_threat_score`, `imminent_threat_count` |
+| 通信 | `comm_link_up_ratio`, `comm_degraded_ratio`, `comm_down_ratio`, `comm_avg_latency_ms`, `comm_mesh_size_mean`, `track_share_step`, `comm_message_count` |
+| 编队 | `formation_spacing_error_mean`, `formation_in_formation_ratio`, `formation_event_step` |
+| 指挥 | `plan_progress_mean`, `mean_decision_confidence`, `engage_flag`, `reposition_step` |
+| 路径 | `path_planning_active_count` |
+| 评估 | `red/blue_battlefield_score`, `missiles_fired`, `red_surviving` |
+| 奖励 | `reward_ego_step`, `reward_ego_cum` |
+
+字段定义：`scripts/benchmark/trace_metrics.py` → `STEP_CSV_FIELDS`。
+
+```bash
+python scripts/benchmark/run_episodes.py \
+  --experiment-id exp_trace \
+  --scenario 3v3/NoWeapon/AssessmentAcceptance \
+  --seeds 0 --episodes 2 --action-policy zero \
+  --save-steps --save-events --step-log-interval 1
+```
+
+---
+
+## events.csv（离散事件流，需 `--save-events`）
+
+每行一个子系统事件，列：`subsystem`, `event_type`, `source_uid`, `target_uid`, `detail`。
+
+| subsystem | 典型 event_type |
+|-----------|-----------------|
+| `communication` | `TRACK_SHARE`, `RTB_COMMAND`, `LINK_DOWN_RTB`, … |
+| `formation` | `LEADER_CHANGED`, `FORMATION_TYPE_CHANGED`, … |
+| `command` | `COMMAND_DECISION`, `REPOSITION` |
+| `weapon` | `LAUNCH_SUCCESS`, `LAUNCH_FAILURE` |
+| `assessment` | `IMMINENT_THREAT` |
+| `path_planning` | `PATH_REPLAN_NEEDED` |
+
+---
+
+## messages.csv（通信消息，需 `--save-messages`）
+
+从 `comm_messages` 提取的标准消息行：`msg_type`, `category`, `source_uid`, `dest_uid`, `latency_ms`, …
+
+---
+
+## 输出目录（开启 trace 时）
+
+```text
+experiments/exp_trace/
+  episodes.csv
+  steps.csv          # --save-steps
+  events.csv         # --save-events
+  messages.csv       # --save-messages
+  seeds/seed0/
+    episodes.csv
+    steps.csv
+    events.csv
+    messages.csv
+    final_info/      # --save-final-info
+```
 
 ---
 
@@ -151,7 +231,10 @@ enable_threat_assessment: true
 
 | 文件 | 内容 |
 |------|------|
-| `scripts/results/.../metrics.csv` | `average_episode_rewards`, `eval_average_episode_rewards`, loss |
+| `scripts/results/.../metrics.csv` | 全部 `eval/subsystem/*`（**~50+ 键**，覆盖感知/通信/编队/指挥/路径/评估/武器） |
+| `scripts/results/.../eval_trace/steps.csv` | 训练 eval 步级子系统指标（`--eval-trace`） |
+| `scripts/results/.../eval_trace/events.csv` | 训练 eval 事件流（`--eval-trace`） |
+| `scripts/results/.../eval_trace/messages.csv` | 训练 eval 通信消息（`--eval-trace --eval-save-messages`） |
 | `actor_latest.pt` | 供 `--action-policy neural` 使用 |
 
 ---

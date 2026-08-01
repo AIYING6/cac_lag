@@ -10,6 +10,11 @@ class BaseTerminationCondition(ABC):
 
     def __init__(self, config):
         self.config = config
+        self._logged_keys = set()
+
+    def reset(self):
+        """Clear once-per-episode log markers (called from task.reset)."""
+        self._logged_keys.clear()
 
     @abstractmethod
     def get_termination(self, task, env, agent_id, info={}):
@@ -26,5 +31,12 @@ class BaseTerminationCondition(ABC):
         """
         raise NotImplementedError
 
-    def log(self, msg):
-        logging.debug(msg)
+    def log(self, msg, level=logging.DEBUG):
+        logging.log(level, msg)
+
+    def log_once(self, key, msg, level=logging.DEBUG):
+        """Emit a termination log at most once per key until reset()."""
+        if key in self._logged_keys:
+            return
+        self._logged_keys.add(key)
+        self.log(msg, level=level)

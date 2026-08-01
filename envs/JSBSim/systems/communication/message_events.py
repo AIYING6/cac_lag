@@ -546,7 +546,10 @@ def seed_collector_state(env, state: CommMessageCollectorState) -> None:
     for uid, agent in env.agents.items():
         task = getattr(agent, "assigned_task", AssignedTask.FREE)
         state.prev_tasks[uid] = task.value if isinstance(task, AssignedTask) else str(task)
-        state.prev_missiles[uid] = int(getattr(agent, "num_missiles", 0))
+        remaining = int(getattr(agent, "num_left_missiles", getattr(agent, "num_missiles", 0)))
+        if hasattr(env, "_weapon_system"):
+            remaining = int(env._weapon_system.get_remaining_count(uid))
+        state.prev_missiles[uid] = remaining
         state.prev_threat[uid] = "none"
         state.prev_fuel[uid] = getattr(agent, "fuel_ratio", None)
         state.prev_health[uid] = getattr(agent, "bloods", None)

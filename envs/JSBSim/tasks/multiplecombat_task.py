@@ -7,11 +7,13 @@ from ..core.catalog import Catalog as c
 from ..reward_functions import AltitudeReward, PostureReward, EventDrivenReward, MissilePostureReward, FormationKeepingReward
 from ..termination_conditions import ExtremeState, LowAltitude, Overload, Timeout, SafeReturn
 from ..utils.utils import get_AO_TA_R, LLA2NEU, get_root_dir
+from ..systems.command.tracking_modes import agent_is_rotary_wing
 
 
 class MultipleCombatTask(SingleCombatTask):
     def __init__(self, config):
         super().__init__(config)
+        self._enemy_agents = {}
 
         self.reward_functions = [
             AltitudeReward(self.config),
@@ -142,9 +144,97 @@ class MultipleCombatTask(SingleCombatTask):
             offset += 6
         return offset
 
+    def enemy_behavior_enabled(self) -> bool:
+        behavior = getattr(self.config, "enemy_behavior", None)
+        if behavior is not None:
+            normalized = str(behavior).strip().lower()
+            if normalized in ("none", "off", "false", ""):
+                return False
+            return True
+        return bool(self.use_baseline)
+
+    def _enemy_baseline_type(self) -> str:
+        behavior = getattr(self.config, "enemy_behavior", None)
+        if behavior is not None:
+            return str(behavior).strip().lower()
+        return str(getattr(self.config, "baseline_type", "pursue")).strip().lower()
+
+    def _enemy_control_for_agent(self, env, agent_id: str) -> str:
+        configs = getattr(self.config, "aircraft_configs", {}) or {}
+        entry = configs.get(agent_id, {})
+        if isinstance(entry, dict):
+            for key in ("enemy_control", "baseline_type", "enemy_behavior"):
+                val = entry.get(key)
+                if val is None:
+                    continue
+                normalized = str(val).strip().lower()
+                if normalized in ("none", "off", "false", ""):
+                    continue
+                return normalized
+        return self._enemy_baseline_type()
+
+    def _agent_enemy_behavior_enabled(self, env, agent_id: str) -> bool:
+        configs = getattr(self.config, "aircraft_configs", {}) or {}
+        entry = configs.get(agent_id, {})
+        if isinstance(entry, dict):
+            for key in ("enemy_control", "baseline_type", "enemy_behavior"):
+                val = entry.get(key)
+                if val is not None:
+                    normalized = str(val).strip().lower()
+                    if normalized in ("none", "off", "false", ""):
+                        return False
+                    return True
+        return self.enemy_behavior_enabled()
+
+    def _create_enemy_agent(self, baseline_type: str, env=None, agent_id=None):
+        if baseline_type == "pursue":
+            from .singlecombat_task import NearestPursueAgent
+
+            return NearestPursueAgent()
+        if baseline_type == "straight":
+            from .singlecombat_task import StraightFlyAgent
+
+            return StraightFlyAgent()
+        if baseline_type == "maneuver":
+            from .singlecombat_task import RuleManeuverAgent
+
+            return RuleManeuverAgent()
+        return self.load_agent(baseline_type)
+
+    def _enemy_baseline_action(self, env, agent_id):
+        agent = self._enemy_agents.get(agent_id)
+        if agent is None:
+            return None
+        return agent.get_action(env.agents[agent_id])
+
+    def reset(self, env):
+        self._enemy_agents = {}
+        result = super().reset(env)
+        for enm_id in env.enm_ids:
+            if self._agent_enemy_behavior_enabled(env, enm_id):
+                ctrl = self._enemy_control_for_agent(env, enm_id)
+                self._enemy_agents[enm_id] = self._create_enemy_agent(
+                    ctrl, env=env, agent_id=enm_id
+                )
+        for agent in env.agents.values():
+            if getattr(agent, "is_alive", True):
+                alt = float(agent.get_position()[2])
+                if agent_is_rotary_wing(agent):
+                    # Hold spawn altitude (search patrol ~800 m); do not cap to 320 m.
+                    agent._patrol_cruise_alt_m = max(alt, 50.0)
+                    from ..systems.command.tracking_modes import enable_rotary_steady_flight
+                    enable_rotary_steady_flight(agent)
+                else:
+                    agent._patrol_cruise_alt_m = alt
+        return result
+
     def normalize_action(self, env, agent_id, action):
-        """Convert discrete action index into continuous value.
-        """
+        """Convert discrete action index into continuous value."""
+        if agent_id in env.enm_ids and agent_id in self._enemy_agents:
+            baseline_action = self._enemy_baseline_action(env, agent_id)
+            if baseline_action is not None:
+                return baseline_action
+
         norm_act = np.zeros(4)
         norm_act[0] = action[0] * 2. / (self.action_space.nvec[0] - 1.) - 1.
         norm_act[1] = action[1] * 2. / (self.action_space.nvec[1] - 1.) - 1.
@@ -174,8 +264,13 @@ class HierarchicalMultipleCombatTask(MultipleCombatTask):
         self.action_space = spaces.MultiDiscrete([3, 5, 3])
 
     def normalize_action(self, env, agent_id, action):
-        """Convert high-level action into low-level action.
-        """
+        """Convert high-level action into low-level action."""
+        if agent_id in env.enm_ids and agent_id in self._enemy_agents:
+            baseline_action = self._enemy_baseline_action(env, agent_id)
+            if baseline_action is not None:
+                return baseline_action
+
+        action = np.asarray(action, dtype=np.int64)
         # generate low-level input_obs
         raw_obs = self.get_obs(env, agent_id)
         input_obs = np.zeros(12)
@@ -284,8 +379,9 @@ class HierarchicalMultipleCombatShootTask(HierarchicalMultipleCombatTask):
         return self._env_weapon_remaining
 
     def normalize_action(self, env, agent_id, action):
+        action = np.asarray(action)
         self._shoot_action[agent_id] = action[3] > 0
-        return super().normalize_action(env, agent_id, action[:3])
+        return super().normalize_action(env, agent_id, action[:3].astype(np.int64))
 
     def step(self, env):
         from ..systems.command import should_allow_rl_shoot

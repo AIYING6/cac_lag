@@ -9,6 +9,13 @@ class SituationAssessment:
     """Simplified battlefield assessment from radar + shared tracks."""
 
     THREAT_LEVELS = ("none", "low", "medium", "high", "critical")
+    THREAT_SCORES = {
+        "none": 0.0,
+        "low": 0.2,
+        "medium": 0.4,
+        "high": 0.7,
+        "critical": 1.0,
+    }
 
     def assess(
         self,
@@ -53,6 +60,7 @@ class SituationAssessment:
             "nearest_enemy_range_m": nearest_enemy_range_m,
             "attack_window_open": attack_window_open,
             "threat_level": threat_level,
+            "threat_score": self.THREAT_SCORES.get(threat_level, 0.0),
         }
 
     def _nearest_aircraft_contact(self, agent, sensor_system, aircraft_uids: List[str]):

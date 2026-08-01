@@ -1,3 +1,5 @@
+import logging
+
 from .termination_condition_base import BaseTerminationCondition
 from ..core.catalog import Catalog as c
 
@@ -27,6 +29,11 @@ class LowAltitude(BaseTerminationCondition):
         done = env.agents[agent_id].get_property_value(c.position_h_sl_m) <= self.altitude_limit
         if done:
             env.agents[agent_id].crash()
-            self.log(f'{agent_id} altitude is too low. Total Steps={env.current_step}')
+            self.log_once(
+                f"{agent_id}:low_altitude",
+                f"{agent_id} altitude is too low (limit={self.altitude_limit}m). "
+                f"Total Steps={env.current_step}",
+                level=logging.INFO,
+            )
         success = False
         return done, success, info

@@ -141,7 +141,7 @@ perception(+communication) → formation → command → path_planning
 |----|--------|----------|
 | `open_loop` | 开环前馈 | 仅预设航线/参数；不根据态势改任务、不重规划 |
 | `software_closed` | 软件闭环 | 读 `situation`；动态补扫、避障、分配、交战 |
-| `human_in_loop` | 人在回路 | 同闭环，但关键动作经 `CommandGate` 人工批准 |
+| `human_in_loop` | 人在回路 | 同闭环自动运行 + 操作员 **直接 override**（无 Pending）；search 见 [cluster_search_acceptance_spec.md](./cluster_search_acceptance_spec.md) |
 
 ### 4.3 行为矩阵（9 格，实施时逐格验收）
 
@@ -149,7 +149,7 @@ perception(+communication) → formation → command → path_planning
 
 |  | open_loop | software_closed | human_in_loop |
 |--|-----------|-----------------|---------------|
-| **search** | 固定 patrol_routes | 覆盖率反馈补位 | 改区域/复核/终止需批 |
+| **search** | 固定 patrol_routes | 覆盖率反馈补位（R3）；自动 split/merge | 直接 override（H6）；[规格封板](./cluster_search_acceptance_spec.md) |
 | **cluster_avoidance** | 固定突防航路 | 威胁区动态绕路 | 大范围改路/高危突防需批 |
 | **track_strike** | 固定坐标打击 | 跟踪再分配、自动 engage | 开火/再打击需批 |
 
@@ -183,7 +183,10 @@ envs/JSBSim/system_configs/
 └── cluster_config.py       # cluster_preset / decision_mode / flight_mode 等字段
 
 docs/
-└── cluster_snapshot_schema.md   # P1：统一数据面 JSON Schema（>20 条目）
+├── cluster_formation_policy_spec.md   # 编队策略 + 通用 REST/FormationService（三 preset）
+├── cluster_mission_lifecycle_spec.md  # 目标达成→自动 RTB→到出发点=完成（三 preset）
+├── cluster_search_acceptance_spec.md  # search 分册（封板）
+└── cluster_snapshot_schema.md         # P1：统一数据面 JSON Schema（>20 条目）
 ```
 
 ### 5.1 `ClusterCoordinator` 职责边界

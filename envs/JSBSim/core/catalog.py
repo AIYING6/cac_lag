@@ -192,6 +192,9 @@ class JsbsimCatalog(Property, Enum):
     fcs_aileron_cmd_norm = Property("fcs/aileron-cmd-norm", "aileron commanded position, normalised", -1.0, 1.0)
     fcs_elevator_cmd_norm = Property("fcs/elevator-cmd-norm", "elevator commanded position, normalised", -1.0, 1.0)
     fcs_rudder_cmd_norm = Property("fcs/rudder-cmd-norm", "rudder commanded position, normalised", -1.0, 1.0)
+    fcs_collective_cmd_norm = Property(
+        "fcs/collective-cmd-norm", "rotor collective commanded position, normalised", 0.0, 1.0
+    )
     fcs_throttle_cmd_norm = Property(
         "fcs/throttle-cmd-norm", "throttle commanded position, normalised", 0.0, 0.9, update=update_equal_throttle_cmd
     )

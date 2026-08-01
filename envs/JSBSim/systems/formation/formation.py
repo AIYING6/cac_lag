@@ -72,6 +72,13 @@ class FormationType(IntEnum):
         }
         return aliases.get(name_upper, cls.LINE_ASTERN)
 
+    @classmethod
+    def normalized_name(cls, name: Union[str, "FormationType"]) -> str:
+        """Return canonical lowercase formation id for APIs and task state."""
+        if isinstance(name, cls):
+            return name.name.lower()
+        return cls.from_string(str(name)).name.lower()
+
 
 @dataclass
 class Formation:

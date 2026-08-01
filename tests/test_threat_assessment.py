@@ -143,7 +143,14 @@ class TestAssessmentCoordinator:
                 "_tempsims": {},
             },
         )()
-        ctx = StepContext(env=env, step_index=3, actions={}, info={})
+        ctx = StepContext(env=env, step_index=3, actions={}, info={
+            "situation": {
+                "A0100": {
+                    "known_enemy_aircraft": ["B0100"],
+                    "known_hostile_missiles": [],
+                }
+            }
+        })
 
         coordinator.update(env, ctx, event_bus=None)
 

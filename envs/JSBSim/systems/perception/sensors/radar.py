@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Dict, List, Literal, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
@@ -38,13 +38,22 @@ def compute_target_angles(owner, target) -> Tuple[float, float, float]:
     if distance < 1e-8:
         return 0.0, 0.0, distance
 
-    forward = owner.get_velocity().astype(float)
-    forward_norm = float(np.linalg.norm(forward))
-    if forward_norm < 1e-3:
+    # Prefer body heading so FOV matches RadarScanOverlay2D (attitude), not ground track.
+    forward = None
+    try:
         yaw = float(owner.get_rpy()[2])
         forward = np.array([np.cos(yaw), np.sin(yaw), 0.0], dtype=float)
-        forward_norm = 1.0
-    forward = forward / forward_norm
+    except Exception:
+        forward = None
+    if forward is None or float(np.linalg.norm(forward)) < 1e-8:
+        forward = owner.get_velocity().astype(float)
+        forward_norm = float(np.linalg.norm(forward))
+        if forward_norm < 1e-3:
+            forward = np.array([1.0, 0.0, 0.0], dtype=float)
+            forward_norm = 1.0
+        forward = forward / forward_norm
+    else:
+        forward = forward / float(np.linalg.norm(forward))
 
     up = np.array([0.0, 0.0, 1.0], dtype=float)
     right = np.cross(forward, up)
@@ -64,9 +73,22 @@ def compute_target_angles(owner, target) -> Tuple[float, float, float]:
 class Radar:
     """Scan radar with ON/OFF. Detects hostile aircraft and missiles in the scan beam."""
 
-    def __init__(self, config: RadarConfig, owner):
+    def __init__(
+        self,
+        config: RadarConfig,
+        owner,
+        *,
+        min_range_m: Optional[float] = None,
+        max_tracks: Optional[int] = None,
+    ):
         self.config = config
         self.owner = owner
+        self._min_range_m = float(
+            min_range_m if min_range_m is not None else config.min_range
+        )
+        self._max_tracks = int(
+            max_tracks if max_tracks is not None else getattr(config, "max_tracks", 10)
+        )
         self._mode = RadarMode.OFF
         self._scan_azimuth = 0.0
         self._scan_direction = 1
@@ -113,7 +135,8 @@ class Radar:
             azimuth, elevation, range_m = compute_target_angles(self.owner, target)
             if not self._in_fov(azimuth, elevation, range_m):
                 continue
-            if not self._beam_covers(azimuth):
+            # Search ISR radars (sector_detect): full FOV fan = detect, matching map overlay.
+            if not bool(getattr(self.config, "sector_detect", False)) and not self._beam_covers(azimuth):
                 continue
 
             detected[target.uid] = RadarContact(
@@ -159,7 +182,7 @@ class Radar:
             "mode": self._mode.name,
             "is_on": self.is_on,
             "scan_azimuth_deg": self._scan_azimuth,
-            "max_tracks": int(getattr(self.config, "max_tracks", 10)),
+            "max_tracks": self._max_tracks,
             "contacts": [
                 {
                     "target_uid": contact.target_uid,
@@ -188,10 +211,14 @@ class Radar:
             self._scan_direction *= -1
 
     def _in_fov(self, azimuth: float, elevation: float, distance: float) -> bool:
-        if distance < self.config.min_range or distance > self.config.max_range:
+        if distance < self._min_range_m or distance > self.config.max_range:
             return False
         if abs(azimuth) > self.config.azimuth_fov / 2.0:
             return False
+        # Search ISR (sector_detect): 2D sector = detect, matching map FOV overlay.
+        # Do not gate identify/track on elevation when the UI paints the full fan.
+        if bool(getattr(self.config, "sector_detect", False)):
+            return True
         if abs(elevation) > self.config.elevation_fov / 2.0:
             return False
         return True
@@ -200,7 +227,7 @@ class Radar:
         return abs(azimuth - self._scan_azimuth) <= self.config.beam_width / 2.0
 
     def _apply_air_track_capacity(self, detected: Dict[str, RadarContact]) -> Dict[str, RadarContact]:
-        max_tracks = int(getattr(self.config, "max_tracks", 10))
+        max_tracks = self._max_tracks
         aircraft = [c for c in detected.values() if c.contact_type == "aircraft"]
         if len(aircraft) <= max_tracks:
             return detected

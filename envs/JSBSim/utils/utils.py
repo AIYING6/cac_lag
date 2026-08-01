@@ -1,7 +1,13 @@
 import os
 import yaml
+import zlib
 import pymap3d
 import numpy as np
+
+
+def stable_hash_int(value: str) -> int:
+    """Process-stable hash for deterministic RNG seeds (unlike built-in hash())."""
+    return int(zlib.adler32(str(value).encode("utf-8")))
 
 
 def parse_config(filename):

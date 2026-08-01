@@ -67,6 +67,13 @@ EPISODE_CSV_FIELDS: Tuple[str, ...] = (
     "blue_battlefield_score",
     "red_battlefield_advantage",
     "blue_battlefield_advantage",
+    # trace aggregates (--save-steps)
+    "mean_threat_score",
+    "imminent_threat_step_ratio",
+    "comm_degraded_ratio",
+    "mesh_reachable_mean",
+    "shared_aircraft_count_mean",
+    "path_planning_active_ratio",
 )
 
 SUMMARY_METRICS: Tuple[str, ...] = (
@@ -93,6 +100,10 @@ SUMMARY_METRICS: Tuple[str, ...] = (
     "mean_track_count",
     "red_battlefield_score",
     "blue_battlefield_score",
+    "mean_threat_score",
+    "comm_degraded_ratio",
+    "mesh_reachable_mean",
+    "shared_aircraft_count_mean",
 )
 
 ENGAGE_ACTIONS = frozenset({"engage", "attack", "weapons_free"})
@@ -488,4 +499,10 @@ class EpisodeAccumulator:
             "blue_battlefield_score": round(float(blue_bf.get("overall_score", 0.0)), 6),
             "red_battlefield_advantage": red_bf.get("advantage", ""),
             "blue_battlefield_advantage": blue_bf.get("advantage", ""),
+            "mean_threat_score": "",
+            "imminent_threat_step_ratio": "",
+            "comm_degraded_ratio": "",
+            "mesh_reachable_mean": "",
+            "shared_aircraft_count_mean": "",
+            "path_planning_active_ratio": "",
         }

@@ -59,7 +59,10 @@ class UnreachHeading(BaseTerminationCondition):
                 self.log(f'current_step:{cur_step} target_heading:{new_heading} '
                          f'target_altitude_ft:{new_altitude} target_velocities_u_mps:{new_velocities_u}')
         if done:
-            self.log(f'agent[{agent_id}] unreached heading. Total Steps={env.current_step}')
+            self.log_once(
+                f'{agent_id}:unreach_heading',
+                f'agent[{agent_id}] unreached heading. Total Steps={env.current_step}',
+            )
             info['heading_turn_counts'] = env.heading_turn_counts
         success = False
         return done, success, info

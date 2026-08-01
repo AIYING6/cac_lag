@@ -59,6 +59,10 @@ class BaseTask(ABC):
         """
         for reward_function in self.reward_functions:
             reward_function.reset(self, env)
+        for condition in self.termination_conditions:
+            reset_fn = getattr(condition, "reset", None)
+            if callable(reset_fn):
+                reset_fn()
 
     def step(self, env):
         """ Task-specific step

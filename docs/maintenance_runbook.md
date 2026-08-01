@@ -92,7 +92,7 @@ python scripts/benchmark/summarize_experiment.py experiments/smoke_struct
 .\scripts\smoke_regression.ps1
 ```
 
-依赖清单：`requirements.txt`（仿真+测试）、`requirements-train.txt`（torch/wandb 等）。  
+依赖清单：`requirements.txt`（仿真+测试）、`requirements-train.txt`（torch/swanlab 等）。  
 JSBSim 机体数据须存在于 `envs/JSBSim/data/`（git submodule，见 README）。
 
 Windows 上若出现 `c10.dll` 加载失败：

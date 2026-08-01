@@ -2,7 +2,7 @@
 
 本文档说明在 LAG 项目中新增功能时，如何系统性地梳理相关代码、降低遗漏与运行错误。适用于新增 Task、Reward、训练模式、算法参数等场景。
 
-> 相关文档：[parameterized_shooting.md](parameterized_shooting.md)（发射导弹先验策略）、[missile_engine.md](missile_engine.md)（导弹动力学）、[simulation_rebuild_plan.md](simulation_rebuild_plan.md)（CAC 仿真重建方案）
+> 相关文档：[parameterized_shooting.md](parameterized_shooting.md)（发射导弹先验策略）、[missile_engine.md](missile_engine.md)（导弹动力学）、[simulation_rebuild_plan.md](simulation_rebuild_plan.md)（CAC 仿真重建方案）、[rl_training_vs_subsystem_acceptance.md](rl_training_vs_subsystem_acceptance.md)（**RL 训练 vs 仿真子系统边界**）、[rl_subsystem_integration_plan.md](rl_subsystem_integration_plan.md)（**RL+子系统协同收敛草案**）、[mission_rl_training_master_plan.md](mission_rl_training_master_plan.md)（**专用任务 RL 总计划**）、[cooperative_recon_rl_training_plan.md](cooperative_recon_rl_training_plan.md)（协同侦察子计划）
 
 ---
 

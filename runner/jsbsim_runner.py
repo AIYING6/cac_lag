@@ -35,6 +35,7 @@ class JSBSimRunner(Runner):
 
     def run(self):
         self.warmup()
+        self.begin_training_tracking()
 
         start = time.time()
         self.total_num_steps = 0
@@ -91,7 +92,7 @@ class JSBSimRunner(Runner):
                 if len(heading_turns_list):
                     train_infos["average_heading_turns"] = np.mean(heading_turns_list)
                     logging.info("average heading turns is {}".format(train_infos["average_heading_turns"]))
-                self.log_info(train_infos, self.total_num_steps)
+                self.after_train_log(train_infos, self.total_num_steps)
 
             # eval
             if episode % self.eval_interval == 0 and episode != 0 and self.use_eval:
@@ -125,6 +126,7 @@ class JSBSimRunner(Runner):
 
     def insert(self, data: List[np.ndarray]):
         obs, actions, rewards, dones, action_log_probs, values, rnn_states_actor, rnn_states_critic = data
+        self._track_step_rewards(rewards, dones)
 
         dones_env = np.all(dones.squeeze(axis=-1), axis=-1)
 
@@ -139,6 +141,7 @@ class JSBSimRunner(Runner):
     @torch.no_grad()
     def eval(self, total_num_steps):
         logging.info("\nStart evaluation...")
+        self.eval_trace.begin_eval(total_num_steps)
         total_episodes, eval_episode_rewards = 0, []
         eval_cumulative_rewards = np.zeros((self.n_eval_rollout_threads, *self.buffer.rewards.shape[2:]), dtype=np.float32)
 
@@ -181,6 +184,12 @@ class JSBSimRunner(Runner):
             eval_episode_rewards.append(eval_cumulative_rewards[eval_dones_env == True])
             eval_cumulative_rewards[eval_dones_env == True] = 0
 
+            if self.eval_trace.enabled:
+                for env_idx in range(self.n_eval_rollout_threads):
+                    self.eval_trace.observe_env(env_idx, eval_rewards[env_idx], eval_infos[env_idx])
+                    if eval_dones_env[env_idx]:
+                        self.eval_trace.finish_episode(env_idx, terminated_early=True)
+
             eval_masks = np.ones_like(eval_masks, dtype=np.float32)
             eval_masks[eval_dones_env == True] = np.zeros(((eval_dones_env == True).sum(), *eval_masks.shape[1:]), dtype=np.float32)
             eval_rnn_states[eval_dones_env == True] = np.zeros(((eval_dones_env == True).sum(), *eval_rnn_states.shape[1:]), dtype=np.float32)
@@ -188,7 +197,8 @@ class JSBSimRunner(Runner):
         eval_infos = {}
         eval_infos['eval_average_episode_rewards'] = np.concatenate(eval_episode_rewards).mean(axis=1)  # shape: [num_agents, 1]
         logging.info(" eval average episode rewards: " + str(np.mean(eval_infos['eval_average_episode_rewards'])))
-        self.log_info(eval_infos, total_num_steps)
+        eval_infos.update(self.eval_trace.end_eval())
+        self.after_eval_log(eval_infos, total_num_steps)
         logging.info("...End evaluation")
 
     @torch.no_grad()
